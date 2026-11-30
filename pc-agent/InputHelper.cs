@@ -496,12 +496,13 @@ namespace InputHelper {
             Console.WriteLine("READY");
             string line;
             while ((line = Console.ReadLine()) != null) {
-                line = line.Trim();
-                if (string.IsNullOrEmpty(line)) continue;
-                if (line.Equals("exit", StringComparison.OrdinalIgnoreCase) || line.Equals("quit", StringComparison.OrdinalIgnoreCase)) {
+                line = line.TrimEnd('\r', '\n');
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                string trimmedLine = line.Trim();
+                if (trimmedLine.Equals("exit", StringComparison.OrdinalIgnoreCase) || trimmedLine.Equals("quit", StringComparison.OrdinalIgnoreCase)) {
                     break;
                 }
-                if (line.Equals("ping", StringComparison.OrdinalIgnoreCase)) {
+                if (trimmedLine.Equals("ping", StringComparison.OrdinalIgnoreCase)) {
                     Console.WriteLine("PONG");
                     continue;
                 }
@@ -588,7 +589,8 @@ namespace InputHelper {
             if (string.IsNullOrEmpty(cmdLine)) return;
             string[] parts = cmdLine.Split(new char[] { ' ' }, 2);
             string action = parts[0].ToLowerInvariant();
-            string rest = parts.Length > 1 ? parts[1].Trim() : "";
+            string rawRest = parts.Length > 1 ? parts[1] : "";
+            string rest = rawRest.Trim();
 
             switch (action) {
                 case "ma":
@@ -629,7 +631,19 @@ namespace InputHelper {
                 case "t":
                 case "type":
                 case "text":
-                    TypeText(rest);
+                    TypeText(rawRest);
+                    Console.WriteLine("OK");
+                    break;
+                case "tb":
+                case "typeb64":
+                    string rawTypeText = "";
+                    try {
+                        byte[] bytes = Convert.FromBase64String(rest);
+                        rawTypeText = Encoding.UTF8.GetString(bytes);
+                    } catch {
+                        rawTypeText = rawRest;
+                    }
+                    TypeText(rawTypeText);
                     Console.WriteLine("OK");
                     break;
                 case "k":

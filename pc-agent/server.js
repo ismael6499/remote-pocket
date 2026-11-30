@@ -1104,7 +1104,8 @@ function handleWebSocketMessage(ws, data) {
           sendInputCommand(`p ${b64}`);
         } else {
           const clean = data.text.replace(/[\r\n]+/g, ' ');
-          sendInputCommand(`t ${clean}`);
+          const b64 = Buffer.from(clean, 'utf-8').toString('base64');
+          sendInputCommand(`tb ${b64}`);
         }
       }
       break;
