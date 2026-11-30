@@ -1180,9 +1180,37 @@ namespace InputHelper {
             int len = text.Length;
             INPUT[] inputs = new INPUT[len * 2];
             int structSize = Marshal.SizeOf(typeof(INPUT));
+            ushort spaceScan = (ushort)MapVirtualKey(0x20, 0);
 
             for (int i = 0; i < len; i++) {
                 char c = text[i];
+                if (c == ' ') {
+                    inputs[i * 2] = new INPUT {
+                        type = INPUT_KEYBOARD,
+                        data = new INPUTDATA {
+                            ki = new KEYBDINPUT {
+                                wVk = 0x20,
+                                wScan = spaceScan,
+                                dwFlags = 0,
+                                time = 0,
+                                dwExtraInfo = IntPtr.Zero
+                            }
+                        }
+                    };
+                    inputs[i * 2 + 1] = new INPUT {
+                        type = INPUT_KEYBOARD,
+                        data = new INPUTDATA {
+                            ki = new KEYBDINPUT {
+                                wVk = 0x20,
+                                wScan = spaceScan,
+                                dwFlags = KEYEVENTF_KEYUP,
+                                time = 0,
+                                dwExtraInfo = IntPtr.Zero
+                            }
+                        }
+                    };
+                    continue;
+                }
                 // Key down
                 inputs[i * 2] = new INPUT {
                     type = INPUT_KEYBOARD,
