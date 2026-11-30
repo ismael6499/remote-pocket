@@ -1317,8 +1317,19 @@ public class MainActivity extends AppCompatActivity {
         String text = editTypingText.getText().toString();
         if (!text.isEmpty()) {
             TextHistoryManager.getInstance(this).recordSentText(text);
+            boolean allSpaces = true;
+            for (int i = 0; i < text.length(); i++) {
+                if (text.charAt(i) != ' ') {
+                    allSpaces = false;
+                    break;
+                }
+            }
             if (text.length() > 25 || text.contains("\n") || text.contains("\r")) {
                 webSocketManager.sendPaste(text);
+            } else if (allSpaces) {
+                for (int i = 0; i < text.length(); i++) {
+                    webSocketManager.sendKeyPress("space");
+                }
             } else {
                 webSocketManager.sendTypeText(text);
             }
