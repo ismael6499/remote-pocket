@@ -40,6 +40,7 @@ import android.widget.FrameLayout;
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -193,6 +194,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean isScreenMode = true;
     private DeviceManagerDialog deviceDialog;
     private TextHistoryDialog activeTextHistoryDialog;
+    private OnBackPressedCallback backPressedCallback;
+    private boolean wasImeVisible = false;
     private final Gson gson = new Gson();
 
     @Override
@@ -219,22 +222,39 @@ public class MainActivity extends AppCompatActivity {
             containerMain.post(this::enterFullscreen);
         }
 
-        // Handle Back button to exit fullscreen if active
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+        // Handle Back button: dismiss keyboard/dialog/fullscreen before passing back to system
+        backPressedCallback = new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (isFullscreen) {
-                    exitFullscreen();
-                } else if (activePcKeyboardDialog != null && activePcKeyboardDialog.isShowing()) {
+                if (activePcKeyboardDialog != null && activePcKeyboardDialog.isShowing()) {
                     activePcKeyboardDialog.dismiss();
                 } else if (layoutTypingInput != null && layoutTypingInput.getVisibility() == View.VISIBLE) {
                     hideNormalKeyboard();
+                } else if (isFullscreen) {
+                    exitFullscreen();
                 } else {
                     setEnabled(false);
                     getOnBackPressedDispatcher().onBackPressed();
+                    setEnabled(true);
                 }
             }
-        });
+        };
+        getOnBackPressedDispatcher().addCallback(this, backPressedCallback);
+
+        View rootLayout = findViewById(R.id.rootLayout);
+        if (rootLayout != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(rootLayout, (v, insets) -> {
+                boolean imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime());
+                if (wasImeVisible && !imeVisible
+                        && layoutTypingInput != null
+                        && layoutTypingInput.getVisibility() == View.VISIBLE
+                        && (activeTextHistoryDialog == null || !activeTextHistoryDialog.isShowing())) {
+                    hideNormalKeyboard();
+                }
+                wasImeVisible = imeVisible;
+                return insets;
+            });
+        }
 
         // Start initial auto-discovery on launch
         startUdpDiscovery();
@@ -1073,6 +1093,10 @@ public class MainActivity extends AppCompatActivity {
 
     private void hideNormalKeyboard() {
         layoutTypingInput.setVisibility(View.GONE);
+        wasImeVisible = false;
+        if (editTypingText != null) {
+            editTypingText.clearFocus();
+        }
         InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm != null) {
             imm.hideSoftInputFromWindow(editTypingText.getWindowToken(), 0);
@@ -2079,6 +2103,9 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         isAppInForeground = true;
+        if (backPressedCallback != null) {
+            backPressedCallback.setEnabled(true);
+        }
         updateFpsUi();
         resetFabKeyboardFade();
         if (btnExpandScreenControls != null && btnExpandScreenControls.getVisibility() == View.VISIBLE && !isFullscreen) {
