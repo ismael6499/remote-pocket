@@ -87,6 +87,7 @@ public class TouchpadView extends View {
                 triggerHaptic(45);
                 if (webSocketManager != null && webSocketManager.isConnected()) {
                     webSocketManager.sendMouseClick("right");
+                    triggerClickFeedback("right");
                 }
             }
         }
@@ -98,10 +99,20 @@ public class TouchpadView extends View {
 
     private ScaleGestureDetector scaleGestureDetector;
 
-    // Clean Windows cursor arrow graphics (no halo / no golden decorations)
+    // Clean Windows cursor graphics (dynamic real Windows shapes + instant click feedback ring)
     private Paint paintCursorFill;
     private Paint paintCursorStroke;
+    private Paint paintClickRing;
+    private Paint paintBadgeFill;
     private android.graphics.Path cursorPath;
+    private android.graphics.Path handPath;
+    private android.graphics.RectF spinnerRect = new android.graphics.RectF();
+    private String cursorShape = "arrow";
+    private long clickPulseStartMs = 0L;
+    private int clickPulseColor = 0xFF06B6D4;
+    private boolean clickPulseIsDouble = false;
+    private static final long CLICK_PULSE_DURATION_MS = 240L;
+    private static final long DOUBLE_PULSE_DURATION_MS = 360L;
 
     public TouchpadView(Context context) {
         super(context);
@@ -135,8 +146,16 @@ public class TouchpadView extends View {
         paintCursorStroke.setStrokeWidth(1.6f);
         paintCursorStroke.setStrokeJoin(Paint.Join.ROUND);
 
-        cursorPath = new android.graphics.Path();
+        paintClickRing = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paintClickRing.setStyle(Paint.Style.STROKE);
+        paintClickRing.setStrokeWidth(getResources().getDisplayMetrics().density * 2.2f);
+
+        paintBadgeFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paintBadgeFill.setStyle(Paint.Style.STROKE);
+        paintBadgeFill.setStrokeCap(Paint.Cap.ROUND);
+
         float s = getResources().getDisplayMetrics().density * 0.75f;
+        cursorPath = new android.graphics.Path();
         cursorPath.moveTo(0 * s, 0 * s);
         cursorPath.lineTo(0 * s, 17 * s);
         cursorPath.lineTo(4.5f * s, 13 * s);
@@ -145,6 +164,24 @@ public class TouchpadView extends View {
         cursorPath.lineTo(7.5f * s, 12 * s);
         cursorPath.lineTo(13 * s, 12 * s);
         cursorPath.close();
+
+        // Crisp pointing hand cursor (tip at 0,0)
+        handPath = new android.graphics.Path();
+        handPath.moveTo(0 * s, 0 * s);
+        handPath.lineTo(0 * s, 13 * s);
+        handPath.lineTo(-3.5f * s, 9.5f * s);
+        handPath.lineTo(-5.5f * s, 11.5f * s);
+        handPath.lineTo(-1f * s, 18.5f * s);
+        handPath.lineTo(8.5f * s, 18.5f * s);
+        handPath.lineTo(10.5f * s, 12 * s);
+        handPath.lineTo(10.5f * s, 7 * s);
+        handPath.lineTo(8 * s, 6.5f * s);
+        handPath.lineTo(8 * s, 5.5f * s);
+        handPath.lineTo(5.5f * s, 5.5f * s);
+        handPath.lineTo(5.5f * s, 4.5f * s);
+        handPath.lineTo(3 * s, 4.5f * s);
+        handPath.lineTo(3 * s, 0 * s);
+        handPath.close();
 
         // Pinch-to-zoom updates scale and keeps cursor centered
         scaleGestureDetector = new ScaleGestureDetector(getContext(), new ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -245,6 +282,29 @@ public class TouchpadView extends View {
 
     public void setHapticEnabled(boolean enabled) {
         this.hapticEnabled = enabled;
+    }
+
+    public void setCursorShape(String shape) {
+        String next = (shape != null && !shape.isEmpty()) ? shape : "arrow";
+        if (!next.equals(this.cursorShape)) {
+            this.cursorShape = next;
+            invalidate();
+        }
+    }
+
+    public void triggerClickFeedback(String type) {
+        clickPulseStartMs = android.os.SystemClock.uptimeMillis();
+        clickPulseIsDouble = "double".equals(type);
+        if ("right".equals(type)) {
+            clickPulseColor = 0xFFF59E0B; // amber
+        } else if ("middle".equals(type)) {
+            clickPulseColor = 0xFF6366F1; // indigo
+        } else if ("double".equals(type)) {
+            clickPulseColor = 0xFF10B981; // emerald
+        } else {
+            clickPulseColor = 0xFF06B6D4; // cyan
+        }
+        postInvalidateOnAnimation();
     }
 
     public void setDefaultSingleZoom(float zoom) {
@@ -943,23 +1003,27 @@ public class TouchpadView extends View {
                     if (pointerCount == 3) {
                         triggerHaptic(35);
                         webSocketManager.sendMouseClick("middle");
+                        triggerClickFeedback("middle");
                         lastTapTime = 0;
                         isSecondTapCandidate = false;
                     } else if (isMultiTouch || pointerCount == 2) {
                         triggerHaptic(30);
                         webSocketManager.sendMouseClick("right");
+                        triggerClickFeedback("right");
                         lastTapTime = 0;
                         isSecondTapCandidate = false;
                     } else if (isSecondTapCandidate) {
                         // Clean Double Click! Triggered on exactly the second tap!
                         triggerHaptic(35);
                         webSocketManager.sendMouseDoubleClick("left");
+                        triggerClickFeedback("double");
                         lastTapTime = 0;
                         isSecondTapCandidate = false;
                     } else {
                         // Instant Single Click (0ms lag!)
                         triggerHaptic(20);
                         webSocketManager.sendMouseClick("left");
+                        triggerClickFeedback("left");
                         lastTapTime = System.currentTimeMillis();
                         lastTapX = downX;
                         lastTapY = downY;
@@ -1029,15 +1093,154 @@ public class TouchpadView extends View {
             pointerY = viewH / 2f + (cursorViewY - viewH / 2f) * currentScale + currentTransY;
         }
 
-        // Draw crisp iconic Windows mouse arrow (tip at pointerX, pointerY)
+        // Draw instant click/tap feedback ring at pointer hotspot
+        boolean needAnimFrame = false;
+        if (clickPulseStartMs > 0L && pointerX >= -40 && pointerX <= viewW + 40 && pointerY >= -40 && pointerY <= viewH + 40) {
+            long elapsed = android.os.SystemClock.uptimeMillis() - clickPulseStartMs;
+            long totalDuration = clickPulseIsDouble ? DOUBLE_PULSE_DURATION_MS : CLICK_PULSE_DURATION_MS;
+            if (elapsed >= 0 && elapsed < totalDuration) {
+                float d = getResources().getDisplayMetrics().density;
+                drawPulseRing(canvas, pointerX, pointerY, elapsed, CLICK_PULSE_DURATION_MS, d);
+                if (clickPulseIsDouble && elapsed >= 110L) {
+                    drawPulseRing(canvas, pointerX, pointerY, elapsed - 110L, CLICK_PULSE_DURATION_MS, d);
+                }
+                needAnimFrame = true;
+            } else if (elapsed >= totalDuration) {
+                clickPulseStartMs = 0L;
+            }
+        }
+
+        // Draw dynamic Windows mouse cursor shape at (pointerX, pointerY)
         if (pointerX >= -30 && pointerX <= viewW + 30 && pointerY >= -30 && pointerY <= viewH + 30) {
             canvas.save();
             canvas.translate(pointerX, pointerY);
-            paintCursorFill.setColor(Color.WHITE);
-            canvas.drawPath(cursorPath, paintCursorFill);
-            canvas.drawPath(cursorPath, paintCursorStroke);
+            float s = getResources().getDisplayMetrics().density * 0.75f;
+            if ("ibeam".equals(cursorShape)) {
+                drawIBeamCursor(canvas, s);
+            } else if ("hand".equals(cursorShape)) {
+                paintCursorFill.setColor(Color.WHITE);
+                canvas.drawPath(handPath, paintCursorFill);
+                canvas.drawPath(handPath, paintCursorStroke);
+            } else if ("cross".equals(cursorShape)) {
+                drawCrossCursor(canvas, s);
+            } else if ("sizewe".equals(cursorShape)) {
+                drawResizeArrow(canvas, s, 0f);
+            } else if ("sizens".equals(cursorShape)) {
+                drawResizeArrow(canvas, s, 90f);
+            } else if ("sizenwse".equals(cursorShape)) {
+                drawResizeArrow(canvas, s, 45f);
+            } else if ("sizenesw".equals(cursorShape)) {
+                drawResizeArrow(canvas, s, -45f);
+            } else if ("sizeall".equals(cursorShape)) {
+                drawResizeArrow(canvas, s, 0f);
+                drawResizeArrow(canvas, s, 90f);
+            } else if ("no".equals(cursorShape)) {
+                drawNoCursor(canvas, s);
+            } else if ("wait".equals(cursorShape)) {
+                drawSpinnerBadge(canvas, 0f, 0f, 8f * s);
+                needAnimFrame = true;
+            } else {
+                paintCursorFill.setColor(Color.WHITE);
+                canvas.drawPath(cursorPath, paintCursorFill);
+                canvas.drawPath(cursorPath, paintCursorStroke);
+                if ("appstarting".equals(cursorShape)) {
+                    drawSpinnerBadge(canvas, 13f * s, 5f * s, 4.8f * s);
+                    needAnimFrame = true;
+                }
+            }
             canvas.restore();
         }
+
+        if (needAnimFrame) {
+            postInvalidateOnAnimation();
+        }
+    }
+
+    private void drawPulseRing(Canvas canvas, float cx, float cy, long elapsed, long duration, float density) {
+        if (elapsed < 0 || elapsed >= duration) return;
+        float t = Math.min(1f, elapsed / (float) duration);
+        float eased = 1f - (1f - t) * (1f - t);
+        float radius = (3f + eased * 19f) * density;
+        int alpha = Math.round((1f - t) * 235f);
+        paintClickRing.setColor(clickPulseColor);
+        paintClickRing.setAlpha(alpha);
+        canvas.drawCircle(cx, cy, radius, paintClickRing);
+    }
+
+    private void drawIBeamCursor(Canvas canvas, float s) {
+        float h = 10f * s;
+        float cap = 3.5f * s;
+        paintBadgeFill.setColor(Color.BLACK);
+        paintBadgeFill.setStrokeWidth(3.6f);
+        canvas.drawLine(0, -h, 0, h, paintBadgeFill);
+        canvas.drawLine(-cap, -h, cap, -h, paintBadgeFill);
+        canvas.drawLine(-cap, h, cap, h, paintBadgeFill);
+
+        paintBadgeFill.setColor(Color.WHITE);
+        paintBadgeFill.setStrokeWidth(1.6f);
+        canvas.drawLine(0, -h, 0, h, paintBadgeFill);
+        canvas.drawLine(-cap, -h, cap, -h, paintBadgeFill);
+        canvas.drawLine(-cap, h, cap, h, paintBadgeFill);
+    }
+
+    private void drawCrossCursor(Canvas canvas, float s) {
+        float r = 9f * s;
+        paintBadgeFill.setColor(Color.BLACK);
+        paintBadgeFill.setStrokeWidth(3.4f);
+        canvas.drawLine(-r, 0, r, 0, paintBadgeFill);
+        canvas.drawLine(0, -r, 0, r, paintBadgeFill);
+
+        paintBadgeFill.setColor(Color.WHITE);
+        paintBadgeFill.setStrokeWidth(1.5f);
+        canvas.drawLine(-r, 0, r, 0, paintBadgeFill);
+        canvas.drawLine(0, -r, 0, r, paintBadgeFill);
+    }
+
+    private void drawResizeArrow(Canvas canvas, float s, float angleDeg) {
+        canvas.save();
+        canvas.rotate(angleDeg);
+        float half = 9f * s;
+        float head = 3.2f * s;
+        paintBadgeFill.setColor(Color.BLACK);
+        paintBadgeFill.setStrokeWidth(3.6f);
+        canvas.drawLine(-half, 0, half, 0, paintBadgeFill);
+        canvas.drawLine(-half, 0, -half + head, -head, paintBadgeFill);
+        canvas.drawLine(-half, 0, -half + head, head, paintBadgeFill);
+        canvas.drawLine(half, 0, half - head, -head, paintBadgeFill);
+        canvas.drawLine(half, 0, half - head, head, paintBadgeFill);
+
+        paintBadgeFill.setColor(Color.WHITE);
+        paintBadgeFill.setStrokeWidth(1.6f);
+        canvas.drawLine(-half, 0, half, 0, paintBadgeFill);
+        canvas.drawLine(-half, 0, -half + head, -head, paintBadgeFill);
+        canvas.drawLine(-half, 0, -half + head, head, paintBadgeFill);
+        canvas.drawLine(half, 0, half - head, -head, paintBadgeFill);
+        canvas.drawLine(half, 0, half - head, head, paintBadgeFill);
+        canvas.restore();
+    }
+
+    private void drawNoCursor(Canvas canvas, float s) {
+        float r = 7.5f * s;
+        paintBadgeFill.setColor(Color.BLACK);
+        paintBadgeFill.setStrokeWidth(3.8f);
+        canvas.drawCircle(0, 0, r, paintBadgeFill);
+        canvas.drawLine(-r * 0.7f, -r * 0.7f, r * 0.7f, r * 0.7f, paintBadgeFill);
+
+        paintBadgeFill.setColor(0xFFEF4444);
+        paintBadgeFill.setStrokeWidth(2.0f);
+        canvas.drawCircle(0, 0, r, paintBadgeFill);
+        canvas.drawLine(-r * 0.7f, -r * 0.7f, r * 0.7f, r * 0.7f, paintBadgeFill);
+    }
+
+    private void drawSpinnerBadge(Canvas canvas, float cx, float cy, float r) {
+        float sweepAngle = (android.os.SystemClock.uptimeMillis() % 900L) * 360f / 900f;
+        spinnerRect.set(cx - r, cy - r, cx + r, cy + r);
+        paintBadgeFill.setColor(0x880F172A);
+        paintBadgeFill.setStrokeWidth(3.4f);
+        canvas.drawCircle(cx, cy, r, paintBadgeFill);
+        paintBadgeFill.setColor(0xFF06B6D4);
+        paintBadgeFill.setStrokeWidth(2.2f);
+        canvas.drawArc(spinnerRect, sweepAngle, 220f, false, paintBadgeFill);
     }
 
     @Override

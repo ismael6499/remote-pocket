@@ -56,6 +56,7 @@ import com.remotepocket.network.UdpDiscovery;
 import com.remotepocket.network.UpdateManager;
 import com.remotepocket.network.WebSocketManager;
 import com.remotepocket.ui.DeviceManagerDialog;
+import com.remotepocket.ui.FloatingScrollBarView;
 import com.remotepocket.ui.LogViewerDialog;
 import com.remotepocket.ui.PcKeyboardDialog;
 import com.remotepocket.ui.SystemSheet;
@@ -93,6 +94,8 @@ public class MainActivity extends AppCompatActivity {
     private View viewStatusDot;
     private ImageView imgScreenPreview;
     private TouchpadView touchpadView;
+    private FloatingScrollBarView floatingScrollBar;
+    private Button btnDoubleClick, btnScrollUp, btnScrollDown;
     private Button tabTrackpad, tabScreen;
     private LinearLayout layoutTypingInput;
     private EditText editTypingText;
@@ -272,6 +275,10 @@ public class MainActivity extends AppCompatActivity {
         viewStatusDot = findViewById(R.id.viewStatusDot);
         imgScreenPreview = findViewById(R.id.imgScreenPreview);
         touchpadView = findViewById(R.id.touchpadView);
+        floatingScrollBar = findViewById(R.id.floatingScrollBar);
+        btnDoubleClick = findViewById(R.id.btnDoubleClick);
+        btnScrollUp = findViewById(R.id.btnScrollUp);
+        btnScrollDown = findViewById(R.id.btnScrollDown);
         tabTrackpad = findViewById(R.id.tabTrackpad);
         tabScreen = findViewById(R.id.tabScreen);
         layoutTypingInput = findViewById(R.id.layoutTypingInput);
@@ -342,6 +349,16 @@ public class MainActivity extends AppCompatActivity {
     private void initManagers() {
         webSocketManager = new WebSocketManager();
         touchpadView.setWebSocketManager(webSocketManager);
+        if (floatingScrollBar != null) {
+            floatingScrollBar.setWebSocketManager(webSocketManager);
+        }
+        if (containerMain != null && floatingScrollBar != null) {
+            containerMain.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                    floatingScrollBar.clampToParent();
+                }
+            });
+        }
         touchpadView.setZoomTarget(imgScreenPreview);
         touchpadView.setOnZoomChangeListener(this::updateScreenControlsUi);
         udpDiscovery = new UdpDiscovery(this);
@@ -354,6 +371,8 @@ public class MainActivity extends AppCompatActivity {
                 updateConnectionUi(true);
                 touchpadView.resyncCursorToNextFrame();
                 webSocketManager.sendGetMonitors();
+                webSocketManager.sendShowPcCursor(AppSettings.isShowPcCursor(MainActivity.this));
+                webSocketManager.sendScreenQuality(AppSettings.getScreenQualityMode(MainActivity.this));
                 if (isScreenMode) {
                     webSocketManager.startScreenStream();
                     webSocketManager.sendScreenFps(currentFps);
@@ -407,6 +426,13 @@ public class MainActivity extends AppCompatActivity {
             public void onClipboardContent(String text) {
                 if (activeTextHistoryDialog != null && activeTextHistoryDialog.isShowing()) {
                     activeTextHistoryDialog.setPcClipboardText(text);
+                }
+            }
+
+            @Override
+            public void onCursorShape(String shape) {
+                if (touchpadView != null) {
+                    touchpadView.setCursorShape(shape);
                 }
             }
 
@@ -792,14 +818,17 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnLeftClick).setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             webSocketManager.sendMouseClick("left");
+            if (touchpadView != null) touchpadView.triggerClickFeedback("left");
         });
         findViewById(R.id.btnMiddleClick).setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             webSocketManager.sendMouseClick("middle");
+            if (touchpadView != null) touchpadView.triggerClickFeedback("middle");
         });
         findViewById(R.id.btnRightClick).setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             webSocketManager.sendMouseClick("right");
+            if (touchpadView != null) touchpadView.triggerClickFeedback("right");
         });
         Button btnDragHold = findViewById(R.id.btnDragHold);
         btnDragHold.setOnClickListener(v -> {
@@ -818,6 +847,7 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnDoubleClick).setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             webSocketManager.sendMouseDoubleClick("left");
+            if (touchpadView != null) touchpadView.triggerClickFeedback("double");
         });
         findViewById(R.id.btnScrollUp).setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -1443,6 +1473,10 @@ public class MainActivity extends AppCompatActivity {
         if (touchpadView != null) {
             touchpadView.onEnterFullscreenLandscape();
         }
+        if (floatingScrollBar != null) {
+            floatingScrollBar.setLandscapeMode(true);
+        }
+        updateScrollControlsVisibility();
     }
 
     private void exitFullscreen() {
@@ -1507,6 +1541,10 @@ public class MainActivity extends AppCompatActivity {
         if (touchpadView != null) {
             touchpadView.onExitFullscreen();
         }
+        if (floatingScrollBar != null) {
+            floatingScrollBar.setLandscapeMode(false);
+        }
+        updateScrollControlsVisibility();
     }
 
     @Override
@@ -1568,6 +1606,8 @@ public class MainActivity extends AppCompatActivity {
         updateFpsUi();
         if (fromDialog && webSocketManager != null && webSocketManager.isConnected()) {
             webSocketManager.sendScreenFps(currentFps);
+            webSocketManager.sendShowPcCursor(AppSettings.isShowPcCursor(this));
+            webSocketManager.sendScreenQuality(AppSettings.getScreenQualityMode(this));
         }
 
         if (touchpadView != null) {
@@ -1586,6 +1626,35 @@ public class MainActivity extends AppCompatActivity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+
+        if (floatingScrollBar != null) {
+            floatingScrollBar.setLandscapeMode(isFullscreen);
+            floatingScrollBar.applySettings();
+        }
+        updateScrollControlsVisibility();
+    }
+
+    private void updateScrollControlsVisibility() {
+        String scrollMode = AppSettings.getScrollControlMode(this);
+        boolean showBottomArrows = AppSettings.SCROLL_MODE_BUTTONS.equals(scrollMode)
+                || AppSettings.SCROLL_MODE_BOTH.equals(scrollMode);
+        boolean showSlider = (AppSettings.SCROLL_MODE_SLIDER.equals(scrollMode)
+                || AppSettings.SCROLL_MODE_BOTH.equals(scrollMode))
+                && (!isFullscreen || AppSettings.isScrollSliderShowFullscreen(this));
+
+        int arrowsVisibility = showBottomArrows ? View.VISIBLE : View.GONE;
+        if (btnScrollUp != null) btnScrollUp.setVisibility(arrowsVisibility);
+        if (btnScrollDown != null) btnScrollDown.setVisibility(arrowsVisibility);
+        if (btnDoubleClick != null) {
+            ViewGroup.LayoutParams lp = btnDoubleClick.getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                ((ViewGroup.MarginLayoutParams) lp).setMarginEnd(showBottomArrows ? dpToPx(4) : 0);
+                btnDoubleClick.setLayoutParams(lp);
+            }
+        }
+        if (floatingScrollBar != null) {
+            floatingScrollBar.showIfNeeded(showSlider);
         }
     }
 
@@ -2119,6 +2188,7 @@ public class MainActivity extends AppCompatActivity {
         }
         updateFpsUi();
         resetFabKeyboardFade();
+        updateScrollControlsVisibility();
         if (btnExpandScreenControls != null && btnExpandScreenControls.getVisibility() == View.VISIBLE && !isFullscreen) {
             resetExpandScreenControlsFade();
         }
@@ -2178,6 +2248,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (floatingScrollBar != null) {
+            floatingScrollBar.cleanup();
+        }
         keyRepeatHandler.removeCallbacksAndMessages(null);
         udpDiscovery.stop();
         webSocketManager.disconnect();

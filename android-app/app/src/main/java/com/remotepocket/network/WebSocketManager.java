@@ -29,6 +29,7 @@ public class WebSocketManager {
         default void onMonitorsInfo(JsonObject monitorsJson) {}
         default void onDeviceInfo(JsonObject deviceInfoJson) {}
         default void onClipboardContent(String text) {}
+        default void onCursorShape(String shape) {}
     }
 
     private final OkHttpClient client;
@@ -126,6 +127,9 @@ public class WebSocketManager {
                             } else if ("clipboard_content".equals(type)) {
                                 String clipText = json.has("text") && !json.get("text").isJsonNull() ? json.get("text").getAsString() : "";
                                 mainHandler.post(() -> listener.onClipboardContent(clipText));
+                            } else if ("cursor_shape".equals(type)) {
+                                String shape = json.has("shape") && !json.get("shape").isJsonNull() ? json.get("shape").getAsString() : "arrow";
+                                mainHandler.post(() -> listener.onCursorShape(shape));
                             }
                         }
                     } catch (Exception ignored) {}
@@ -238,6 +242,20 @@ public class WebSocketManager {
         JsonObject obj = new JsonObject();
         obj.addProperty("type", "set_screen_fps");
         obj.addProperty("fps", fps);
+        sendJson(obj);
+    }
+
+    public void sendShowPcCursor(boolean show) {
+        JsonObject obj = new JsonObject();
+        obj.addProperty("type", "set_show_pc_cursor");
+        obj.addProperty("show", show);
+        sendJson(obj);
+    }
+
+    public void sendScreenQuality(String mode) {
+        JsonObject obj = new JsonObject();
+        obj.addProperty("type", "set_screen_quality");
+        obj.addProperty("mode", mode != null ? mode : "auto");
         sendJson(obj);
     }
 

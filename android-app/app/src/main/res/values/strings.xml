@@ -245,4 +245,44 @@
     <string name="settings_btn_reset">Reset Defaults</string>
     <string name="settings_btn_done">Done</string>
     <string name="settings_reset_done">Default settings restored</string>
+
+    <!-- Floating Scroll Slider -->
+    <string name="scroll_slider_collapse_desc">Collapse scroll bar (hold to move)</string>
+    <string name="scroll_slider_expand_desc">Expand scroll bar (hold to move)</string>
+    <string name="scroll_slider_up_desc">Scroll up</string>
+    <string name="scroll_slider_down_desc">Scroll down</string>
+    <string name="scroll_slider_track_desc">Scroll track</string>
+    <string name="settings_section_scroll">FLOATING SCROLL &amp; ARROWS</string>
+    <string name="settings_scroll_mode">Scroll Controls</string>
+    <string name="settings_scroll_mode_desc">Choose between the floating scroll slider, the bottom arrow buttons, or both.</string>
+    <string name="settings_scroll_mode_slider">Slider</string>
+    <string name="settings_scroll_mode_buttons">Arrows</string>
+    <string name="settings_scroll_mode_both">Both</string>
+    <string name="settings_scroll_fullscreen">Show Slider in Fullscreen</string>
+    <string name="settings_scroll_fullscreen_desc">Keep the floating scroll bar available in landscape fullscreen.</string>
+    <string name="settings_scroll_arrows">Slider Arrow Buttons</string>
+    <string name="settings_scroll_arrows_desc">Where to show the ▲/▼ buttons inside the floating slider.</string>
+    <string name="settings_scroll_arrows_top">Top</string>
+    <string name="settings_scroll_arrows_ends">Ends</string>
+    <string name="settings_scroll_arrows_hidden">Hidden</string>
+    <string name="settings_scroll_slider_height">Slider Height</string>
+    <string name="settings_scroll_slider_width">Slider Width</string>
+    <string name="settings_scroll_slider_opacity">Idle Opacity</string>
+    <string name="settings_scroll_slider_autofade">Auto-Fade When Idle</string>
+    <string name="settings_scroll_slider_autofade_desc">Dim the slider further after 3 seconds without touching it.</string>
+    <string name="settings_scroll_slider_speed">Slider Scroll Speed</string>
+    <string name="settings_scroll_slider_invert">Invert Slider Direction</string>
+    <string name="settings_scroll_slider_invert_desc">Reverse scroll direction when sliding on the floating bar.</string>
+    <string name="settings_dp_format">%1$d dp</string>
+    <string name="settings_pct_format">%1$d%%</string>
+
+    <!-- Stream Quality & PC Cursor -->
+    <string name="settings_stream_quality">Stream Resolution / Quality</string>
+    <string name="settings_stream_quality_desc">Auto adjusts resolution based on network latency to prevent frame lag.</string>
+    <string name="settings_quality_auto">Auto</string>
+    <string name="settings_quality_540">540p</string>
+    <string name="settings_quality_720">720p</string>
+    <string name="settings_quality_1080">1080p</string>
+    <string name="settings_show_pc_cursor">Show PC Cursor in Video</string>
+    <string name="settings_show_pc_cursor_desc">Off by default to hide the lagging ghost cursor. The phone draws an instant cursor with real Windows shapes.</string>
 </resources>

@@ -171,6 +171,41 @@ namespace InputHelper {
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DrawIconEx(IntPtr hdc, int xLeft, int yTop, IntPtr hIcon, int cxWidth, int cyWidth, uint istepIfAniCur, IntPtr hbrFlickerFreeDraw, uint diFlags);
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr LoadCursor(IntPtr hInstance, int lpCursorName);
+
+        private static Dictionary<IntPtr, string> standardCursorMap = null;
+        private static ImageCodecInfo cachedJpegEncoder = null;
+        private static volatile bool showCursorInFrame = false;
+        private static volatile int streamTargetHeight = 720;
+        private static volatile int streamQuality = 75;
+        private static string lastEmittedCursorShape = "";
+
+        private static void InitCursorShapeMap() {
+            if (standardCursorMap != null) return;
+            standardCursorMap = new Dictionary<IntPtr, string>();
+            int[] ids = { 32512, 32513, 32514, 32515, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651 };
+            string[] names = { "arrow", "ibeam", "wait", "cross", "sizenwse", "sizenesw", "sizewe", "sizens", "sizeall", "no", "hand", "appstarting", "help" };
+            for (int i = 0; i < ids.Length; i++) {
+                try {
+                    IntPtr h = LoadCursor(IntPtr.Zero, ids[i]);
+                    if (h != IntPtr.Zero && !standardCursorMap.ContainsKey(h)) {
+                        standardCursorMap[h] = names[i];
+                    }
+                } catch { }
+            }
+        }
+
+        private static string DetectCursorShape(IntPtr hCursor) {
+            if (hCursor == IntPtr.Zero) return "arrow";
+            InitCursorShapeMap();
+            string name;
+            if (standardCursorMap != null && standardCursorMap.TryGetValue(hCursor, out name)) {
+                return name;
+            }
+            return "arrow";
+        }
+
         [DllImport("user32.dll", SetLastError = true)]
         private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
 
@@ -448,16 +483,21 @@ namespace InputHelper {
             }
 
             if (args.Length > 0 && args[0] == "--stream") {
-                int fps = 2;
-                int quality = 65;
+                int fps = 30;
+                int quality = 72;
                 int height = 720;
                 int mon = 0;
+                int drawCursorArg = 0;
                 if (args.Length > 1) int.TryParse(args[1], out fps);
                 if (args.Length > 2) int.TryParse(args[2], out quality);
                 if (args.Length > 3) int.TryParse(args[3], out height);
                 if (args.Length > 4) int.TryParse(args[4], out mon);
+                if (args.Length > 5) int.TryParse(args[5], out drawCursorArg);
+                showCursorInFrame = (drawCursorArg != 0);
+                streamQuality = Math.Max(10, Math.Min(100, quality));
+                streamTargetHeight = Math.Max(360, Math.Min(1080, height));
                 SetSelectedMonitor(mon);
-                RunStreamLoop(fps, quality, height);
+                RunStreamLoop(fps, streamQuality, streamTargetHeight);
                 return;
             }
 
@@ -524,6 +564,10 @@ namespace InputHelper {
         private static void RunStreamLoop(int fps, int quality, int targetHeight) {
             if (fps <= 0) fps = 30;
             int intervalMs = 1000 / fps;
+            streamQuality = Math.Max(10, Math.Min(100, quality));
+            streamTargetHeight = Math.Max(360, Math.Min(1080, targetHeight));
+            InitCursorShapeMap();
+            lastEmittedCursorShape = "";
             Console.WriteLine("STREAM_READY");
 
             bool running = true;
@@ -543,16 +587,24 @@ namespace InputHelper {
                             if (int.TryParse(line.Substring(4).Trim(), out newFps) && newFps > 0) {
                                 fps = Math.Max(1, Math.Min(60, newFps));
                                 intervalMs = 1000 / fps;
-                                if (fps >= 60) quality = 70;
-                                else if (fps >= 30) quality = 75;
-                                else if (fps >= 15) quality = 80;
-                                else quality = 85;
                             }
                         }
                         if (line.StartsWith("quality ", StringComparison.OrdinalIgnoreCase)) {
                             int newQ;
                             if (int.TryParse(line.Substring(8).Trim(), out newQ) && newQ > 0) {
-                                quality = Math.Max(10, Math.Min(100, newQ));
+                                streamQuality = Math.Max(10, Math.Min(100, newQ));
+                            }
+                        }
+                        if (line.StartsWith("height ", StringComparison.OrdinalIgnoreCase)) {
+                            int newH;
+                            if (int.TryParse(line.Substring(7).Trim(), out newH) && newH > 0) {
+                                streamTargetHeight = Math.Max(360, Math.Min(1080, newH));
+                            }
+                        }
+                        if (line.StartsWith("cursor ", StringComparison.OrdinalIgnoreCase)) {
+                            int showCur;
+                            if (int.TryParse(line.Substring(7).Trim(), out showCur)) {
+                                showCursorInFrame = (showCur != 0);
                             }
                         }
                         if (line.StartsWith("monitor ", StringComparison.OrdinalIgnoreCase)) {
@@ -572,7 +624,12 @@ namespace InputHelper {
                 long start = Environment.TickCount;
                 try {
                     int cx, cy, sw, sh;
-                    byte[] jpeg = CaptureScreenJpeg(quality, targetHeight, out cx, out cy, out sw, out sh);
+                    string shape;
+                    byte[] jpeg = CaptureScreenJpeg(streamQuality, streamTargetHeight, out cx, out cy, out sw, out sh, out shape);
+                    if (!string.IsNullOrEmpty(shape) && shape != lastEmittedCursorShape) {
+                        lastEmittedCursorShape = shape;
+                        Console.WriteLine("CURSOR_SHAPE:" + shape);
+                    }
                     Console.WriteLine("FRAME:" + cx + "," + cy + "," + sw + "," + sh + ":" + Convert.ToBase64String(jpeg));
                 } catch (Exception ex) {
                     Console.WriteLine("ERR " + ex.Message);
@@ -1666,8 +1723,9 @@ namespace InputHelper {
         // ==========================================
         // SCREEN CAPTURE (GDI+ with cursor overlay & fallback)
         // ==========================================
-        public static byte[] CaptureScreenJpeg(int quality, int targetHeight, out int curX, out int curY, out int scrW, out int scrH) {
+        public static byte[] CaptureScreenJpeg(int quality, int targetHeight, out int curX, out int curY, out int scrW, out int scrH, out string cursorShape) {
             EnsureDesktopAccess();
+            cursorShape = "arrow";
 
             int monX, monY, srcW, srcH;
             GetSelectedMonitorBounds(out monX, out monY, out srcW, out srcH);
@@ -1721,20 +1779,23 @@ namespace InputHelper {
                             try {
                                 BitBlt(hDestDC, 0, 0, srcW, srcH, hSrcDC, monX, monY, SRCCOPY | CAPTUREBLT);
 
-                                // Render the real physical Windows mouse cursor onto the desktop frame
+                                // Query real Windows cursor info (shape always, drawing optional)
                                 try {
                                     CURSORINFO pci;
                                     pci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
-                                    if (GetCursorInfo(out pci) && pci.flags == 0x00000001 && pci.hCursor != IntPtr.Zero) {
-                                        ICONINFO ii;
-                                        if (GetIconInfo(pci.hCursor, out ii)) {
-                                            int drawX = pci.ptScreenPos.X - monX - ii.xHotspot;
-                                            int drawY = pci.ptScreenPos.Y - monY - ii.yHotspot;
-                                            DrawIconEx(hDestDC, drawX, drawY, pci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003);
-                                            if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
-                                            if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
-                                        } else {
-                                            DrawIconEx(hDestDC, pci.ptScreenPos.X - monX, pci.ptScreenPos.Y - monY, pci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003);
+                                    if (GetCursorInfo(out pci) && pci.flags == CURSOR_SHOWING && pci.hCursor != IntPtr.Zero) {
+                                        cursorShape = DetectCursorShape(pci.hCursor);
+                                        if (showCursorInFrame) {
+                                            ICONINFO ii;
+                                            if (GetIconInfo(pci.hCursor, out ii)) {
+                                                int drawX = pci.ptScreenPos.X - monX - ii.xHotspot;
+                                                int drawY = pci.ptScreenPos.Y - monY - ii.yHotspot;
+                                                DrawIconEx(hDestDC, drawX, drawY, pci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003);
+                                                if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+                                                if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
+                                            } else {
+                                                DrawIconEx(hDestDC, pci.ptScreenPos.X - monX, pci.ptScreenPos.Y - monY, pci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003);
+                                            }
                                         }
                                     }
                                 } catch { }
@@ -1756,8 +1817,10 @@ namespace InputHelper {
 
                         using (Bitmap destBmp = new Bitmap(destW, destH, PixelFormat.Format24bppRgb)) {
                             using (Graphics gDest = Graphics.FromImage(destBmp)) {
-                                gDest.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                                gDest.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                                gDest.InterpolationMode = InterpolationMode.Bilinear;
+                                gDest.PixelOffsetMode = PixelOffsetMode.HighSpeed;
+                                gDest.CompositingQuality = CompositingQuality.HighSpeed;
+                                gDest.SmoothingMode = SmoothingMode.HighSpeed;
                                 gDest.DrawImage(srcBmp, 0, 0, destW, destH);
                             }
 
@@ -1802,15 +1865,25 @@ namespace InputHelper {
             }
         }
 
+        public static byte[] CaptureScreenJpeg(int quality, int targetHeight, out int curX, out int curY, out int scrW, out int scrH) {
+            string shape;
+            return CaptureScreenJpeg(quality, targetHeight, out curX, out curY, out scrW, out scrH, out shape);
+        }
+
         public static byte[] CaptureScreenJpeg(int quality = 65, int targetHeight = 720) {
             int x, y, w, h;
-            return CaptureScreenJpeg(quality, targetHeight, out x, out y, out w, out h);
+            string shape;
+            return CaptureScreenJpeg(quality, targetHeight, out x, out y, out w, out h, out shape);
         }
 
         private static ImageCodecInfo GetEncoder(ImageFormat format) {
+            if (format.Guid == ImageFormat.Jpeg.Guid && cachedJpegEncoder != null) {
+                return cachedJpegEncoder;
+            }
             ImageCodecInfo[] codecs = ImageCodecInfo.GetImageDecoders();
             foreach (ImageCodecInfo codec in codecs) {
                 if (codec.FormatID == format.Guid) {
+                    if (format.Guid == ImageFormat.Jpeg.Guid) cachedJpegEncoder = codec;
                     return codec;
                 }
             }

@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <!-- Expanded Glassmorphic Vertical Scroll Strip -->
+    <LinearLayout
+        android:id="@+id/layoutScrollExpanded"
+        android:layout_width="44dp"
+        android:layout_height="200dp"
+        android:background="@drawable/bg_scroll_slider"
+        android:clipChildren="false"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp">
+
+        <!-- Top Drag Handle & Tap-to-Collapse Header -->
+        <LinearLayout
+            android:id="@+id/scrollDragHeader"
+            android:layout_width="match_parent"
+            android:layout_height="24dp"
+            android:clickable="true"
+            android:contentDescription="@string/scroll_slider_collapse_desc"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <!-- Subtle Drag Grip Pill -->
+            <View
+                android:layout_width="16dp"
+                android:layout_height="3dp"
+                android:layout_marginBottom="2dp"
+                android:background="@drawable/bg_scroll_thumb" />
+
+            <!-- Tiny Collapse Dash Icon -->
+            <ImageView
+                android:id="@+id/imgScrollCollapse"
+                android:layout_width="14dp"
+                android:layout_height="10dp"
+                android:alpha="0.85"
+                android:contentDescription="@string/scroll_slider_collapse_desc"
+                android:src="@drawable/ic_collapse_pill"
+                app:tint="@color/text_secondary" />
+        </LinearLayout>
+
+        <!-- Top Arrow Buttons Container (holds Up + optionally Down in "top" mode) -->
+        <LinearLayout
+            android:id="@+id/layoutScrollArrowsTop"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
+
+            <ImageButton
+                android:id="@+id/btnScrollSliderUp"
+                android:layout_width="match_parent"
+                android:layout_height="26dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/scroll_slider_up_desc"
+                android:padding="4dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_arrow_up_small"
+                app:tint="@color/text_primary" />
+
+            <ImageButton
+                android:id="@+id/btnScrollSliderDownTop"
+                android:layout_width="match_parent"
+                android:layout_height="26dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/scroll_slider_down_desc"
+                android:padding="4dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_arrow_down_small"
+                app:tint="@color/text_primary" />
+        </LinearLayout>
+
+        <View
+            android:id="@+id/dividerScrollTop"
+            android:layout_width="20dp"
+            android:layout_height="1dp"
+            android:layout_marginTop="2dp"
+            android:layout_marginBottom="2dp"
+            android:background="#4494A3B8" />
+
+        <!-- Continuous Scroll Track Area -->
+        <FrameLayout
+            android:id="@+id/scrollTrackArea"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:contentDescription="@string/scroll_slider_track_desc"
+            android:focusable="true">
+
+            <!-- Subtle Vertical Center Rail -->
+            <View
+                android:layout_width="2dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="6dp"
+                android:background="#33FFFFFF" />
+
+            <!-- Animated Floating Scroll Thumb -->
+            <View
+                android:id="@+id/viewScrollThumb"
+                android:layout_width="8dp"
+                android:layout_height="34dp"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_scroll_thumb" />
+        </FrameLayout>
+
+        <!-- Bottom Arrow Container (only used in "ends" mode) -->
+        <LinearLayout
+            android:id="@+id/layoutScrollArrowsBottom"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <View
+                android:layout_width="20dp"
+                android:layout_height="1dp"
+                android:layout_marginTop="2dp"
+                android:layout_marginBottom="2dp"
+                android:background="#4494A3B8" />
+
+            <ImageButton
+                android:id="@+id/btnScrollSliderDownBottom"
+                android:layout_width="match_parent"
+                android:layout_height="26dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/scroll_slider_down_desc"
+                android:padding="4dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_arrow_down_small"
+                app:tint="@color/text_primary" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Collapsed Compact Pill -->
+    <FrameLayout
+        android:id="@+id/layoutScrollCollapsed"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/bg_scroll_slider"
+        android:clickable="true"
+        android:contentDescription="@string/scroll_slider_expand_desc"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_gravity="center"
+            android:contentDescription="@string/scroll_slider_expand_desc"
+            android:src="@drawable/ic_scroll_vertical"
+            app:tint="@color/accent_cyan" />
+    </FrameLayout>
+
+</merge>

@@ -245,4 +245,44 @@
     <string name="settings_btn_reset">Restablecer</string>
     <string name="settings_btn_done">Listo</string>
     <string name="settings_reset_done">Ajustes restablecidos a valores por defecto</string>
+
+    <!-- Floating Scroll Slider -->
+    <string name="scroll_slider_collapse_desc">Colapsar barra de scroll (mantené para mover)</string>
+    <string name="scroll_slider_expand_desc">Expandir barra de scroll (mantené para mover)</string>
+    <string name="scroll_slider_up_desc">Desplazar arriba</string>
+    <string name="scroll_slider_down_desc">Desplazar abajo</string>
+    <string name="scroll_slider_track_desc">Pista de scroll</string>
+    <string name="settings_section_scroll">SCROLL FLOTANTE Y FLECHAS</string>
+    <string name="settings_scroll_mode">Controles de Scroll</string>
+    <string name="settings_scroll_mode_desc">Elegí entre el deslizable flotante, las flechitas abajo o ambos.</string>
+    <string name="settings_scroll_mode_slider">Deslizable</string>
+    <string name="settings_scroll_mode_buttons">Flechas</string>
+    <string name="settings_scroll_mode_both">Ambos</string>
+    <string name="settings_scroll_fullscreen">Mostrar en Pantalla Completa</string>
+    <string name="settings_scroll_fullscreen_desc">Mantiene el deslizable disponible en pantalla completa horizontal.</string>
+    <string name="settings_scroll_arrows">Flechas en el Deslizable</string>
+    <string name="settings_scroll_arrows_desc">Dónde mostrar los botoncitos ▲/▼ dentro del deslizable.</string>
+    <string name="settings_scroll_arrows_top">Arriba</string>
+    <string name="settings_scroll_arrows_ends">Extremos</string>
+    <string name="settings_scroll_arrows_hidden">Ocultas</string>
+    <string name="settings_scroll_slider_height">Alto del Deslizable</string>
+    <string name="settings_scroll_slider_width">Ancho del Deslizable</string>
+    <string name="settings_scroll_slider_opacity">Opacidad en Reposo</string>
+    <string name="settings_scroll_slider_autofade">Atenuar Automáticamente</string>
+    <string name="settings_scroll_slider_autofade_desc">Baja más la opacidad tras 3 segundos sin tocarlo.</string>
+    <string name="settings_scroll_slider_speed">Velocidad del Deslizable</string>
+    <string name="settings_scroll_slider_invert">Invertir Dirección del Deslizable</string>
+    <string name="settings_scroll_slider_invert_desc">Invierte el sentido del scroll al deslizar en la barra flotante.</string>
+    <string name="settings_dp_format">%1$d dp</string>
+    <string name="settings_pct_format">%1$d%%</string>
+
+    <!-- Stream Quality & PC Cursor -->
+    <string name="settings_stream_quality">Resolución / Calidad de Stream</string>
+    <string name="settings_stream_quality_desc">Auto ajusta la resolución según tu conexión para evitar atrasos.</string>
+    <string name="settings_quality_auto">Auto</string>
+    <string name="settings_quality_540">540p</string>
+    <string name="settings_quality_720">720p</string>
+    <string name="settings_quality_1080">1080p</string>
+    <string name="settings_show_pc_cursor">Mostrar Cursor de PC en el Video</string>
+    <string name="settings_show_pc_cursor_desc">Oculto por defecto para evitar el doble cursor atrasado. El celular dibuja uno instantáneo con la forma real.</string>
 </resources>

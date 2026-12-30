@@ -38,12 +38,20 @@ public class AppSettingsDialog extends Dialog {
     private MaterialButton btnSingleTargetPrimary, btnSingleTargetFirst, btnSingleTargetLast;
     private MaterialButton btnStartupTabScreen, btnStartupTabTrackpad;
     private MaterialButton btnFps2, btnFps15, btnFps30, btnFps60;
+    private MaterialButton btnQualityAuto, btnQuality540, btnQuality720, btnQuality1080;
     private MaterialButton btnSingleZoom10, btnSingleZoom15, btnSingleZoom20, btnSingleZoom25;
 
-    private SwitchMaterial switchFollowCursor, switchStartFullscreen, switchKeepScreenOn;
+    private SwitchMaterial switchFollowCursor, switchStartFullscreen, switchKeepScreenOn, switchShowPcCursor;
     private SwitchMaterial switchInvertScroll, switchHaptic;
     private SeekBar seekMouseSensitivity, seekScrollSensitivity;
     private TextView txtMouseSensitivityVal, txtScrollSensitivityVal;
+
+    private MaterialButton btnScrollModeSlider, btnScrollModeButtons, btnScrollModeBoth;
+    private MaterialButton btnScrollArrowsTop, btnScrollArrowsEnds, btnScrollArrowsHidden;
+    private View layoutScrollSliderSettings;
+    private SwitchMaterial switchScrollFullscreen, switchScrollAutoFade, switchScrollSliderInvert;
+    private SeekBar seekScrollSliderHeight, seekScrollSliderWidth, seekScrollSliderOpacity, seekScrollSliderSpeed;
+    private TextView txtScrollSliderHeightVal, txtScrollSliderWidthVal, txtScrollSliderOpacityVal, txtScrollSliderSpeedVal;
 
     private boolean isBindingUi = false;
 
@@ -93,6 +101,11 @@ public class AppSettingsDialog extends Dialog {
         btnFps30 = findViewById(R.id.btnFps30);
         btnFps60 = findViewById(R.id.btnFps60);
 
+        btnQualityAuto = findViewById(R.id.btnQualityAuto);
+        btnQuality540 = findViewById(R.id.btnQuality540);
+        btnQuality720 = findViewById(R.id.btnQuality720);
+        btnQuality1080 = findViewById(R.id.btnQuality1080);
+
         btnSingleZoom10 = findViewById(R.id.btnSingleZoom10);
         btnSingleZoom15 = findViewById(R.id.btnSingleZoom15);
         btnSingleZoom20 = findViewById(R.id.btnSingleZoom20);
@@ -101,6 +114,7 @@ public class AppSettingsDialog extends Dialog {
         switchFollowCursor = findViewById(R.id.switchFollowCursor);
         switchStartFullscreen = findViewById(R.id.switchStartFullscreen);
         switchKeepScreenOn = findViewById(R.id.switchKeepScreenOn);
+        switchShowPcCursor = findViewById(R.id.switchShowPcCursor);
         switchInvertScroll = findViewById(R.id.switchInvertScroll);
         switchHaptic = findViewById(R.id.switchHaptic);
 
@@ -108,6 +122,25 @@ public class AppSettingsDialog extends Dialog {
         seekScrollSensitivity = findViewById(R.id.seekScrollSensitivity);
         txtMouseSensitivityVal = findViewById(R.id.txtMouseSensitivityVal);
         txtScrollSensitivityVal = findViewById(R.id.txtScrollSensitivityVal);
+
+        btnScrollModeSlider = findViewById(R.id.btnScrollModeSlider);
+        btnScrollModeButtons = findViewById(R.id.btnScrollModeButtons);
+        btnScrollModeBoth = findViewById(R.id.btnScrollModeBoth);
+        layoutScrollSliderSettings = findViewById(R.id.layoutScrollSliderSettings);
+        btnScrollArrowsTop = findViewById(R.id.btnScrollArrowsTop);
+        btnScrollArrowsEnds = findViewById(R.id.btnScrollArrowsEnds);
+        btnScrollArrowsHidden = findViewById(R.id.btnScrollArrowsHidden);
+        switchScrollFullscreen = findViewById(R.id.switchScrollFullscreen);
+        switchScrollAutoFade = findViewById(R.id.switchScrollAutoFade);
+        switchScrollSliderInvert = findViewById(R.id.switchScrollSliderInvert);
+        seekScrollSliderHeight = findViewById(R.id.seekScrollSliderHeight);
+        seekScrollSliderWidth = findViewById(R.id.seekScrollSliderWidth);
+        seekScrollSliderOpacity = findViewById(R.id.seekScrollSliderOpacity);
+        seekScrollSliderSpeed = findViewById(R.id.seekScrollSliderSpeed);
+        txtScrollSliderHeightVal = findViewById(R.id.txtScrollSliderHeightVal);
+        txtScrollSliderWidthVal = findViewById(R.id.txtScrollSliderWidthVal);
+        txtScrollSliderOpacityVal = findViewById(R.id.txtScrollSliderOpacityVal);
+        txtScrollSliderSpeedVal = findViewById(R.id.txtScrollSliderSpeedVal);
     }
 
     private void loadValuesToUi() {
@@ -140,6 +173,14 @@ public class AppSettingsDialog extends Dialog {
         styleOptionButton(btnFps30, fps == 30, R.color.accent_emerald);
         styleOptionButton(btnFps60, fps == 60, R.color.accent_cyan);
 
+        String qualityMode = AppSettings.getScreenQualityMode(ctx);
+        styleOptionButton(btnQualityAuto, AppSettings.QUALITY_AUTO.equals(qualityMode), R.color.accent_cyan);
+        styleOptionButton(btnQuality540, AppSettings.QUALITY_540.equals(qualityMode), R.color.accent_amber);
+        styleOptionButton(btnQuality720, AppSettings.QUALITY_720.equals(qualityMode), R.color.accent_emerald);
+        styleOptionButton(btnQuality1080, AppSettings.QUALITY_1080.equals(qualityMode), R.color.accent_indigo);
+
+        switchShowPcCursor.setChecked(AppSettings.isShowPcCursor(ctx));
+
         float singleZoom = AppSettings.getSingleInitialZoom(ctx);
         styleOptionButton(btnSingleZoom10, singleZoom <= 1.1f, R.color.accent_emerald);
         styleOptionButton(btnSingleZoom15, Math.abs(singleZoom - 1.5f) < 0.1f, R.color.accent_emerald);
@@ -161,6 +202,43 @@ public class AppSettingsDialog extends Dialog {
         int scrollProgress = Math.max(0, Math.min(20, Math.round((scrollSens - 0.5f) / 0.1f)));
         seekScrollSensitivity.setProgress(scrollProgress);
         txtScrollSensitivityVal.setText(String.format(Locale.US, "%.1fx", 0.5f + scrollProgress * 0.1f));
+
+        String scrollMode = AppSettings.getScrollControlMode(ctx);
+        styleOptionButton(btnScrollModeSlider, AppSettings.SCROLL_MODE_SLIDER.equals(scrollMode), R.color.accent_cyan);
+        styleOptionButton(btnScrollModeButtons, AppSettings.SCROLL_MODE_BUTTONS.equals(scrollMode), R.color.accent_indigo);
+        styleOptionButton(btnScrollModeBoth, AppSettings.SCROLL_MODE_BOTH.equals(scrollMode), R.color.accent_emerald);
+
+        boolean showSliderOpts = !AppSettings.SCROLL_MODE_BUTTONS.equals(scrollMode);
+        layoutScrollSliderSettings.setVisibility(showSliderOpts ? View.VISIBLE : View.GONE);
+
+        String arrowsMode = AppSettings.getScrollSliderArrows(ctx);
+        styleOptionButton(btnScrollArrowsTop, AppSettings.SCROLL_ARROWS_TOP.equals(arrowsMode), R.color.accent_cyan);
+        styleOptionButton(btnScrollArrowsEnds, AppSettings.SCROLL_ARROWS_ENDS.equals(arrowsMode), R.color.accent_cyan);
+        styleOptionButton(btnScrollArrowsHidden, AppSettings.SCROLL_ARROWS_HIDDEN.equals(arrowsMode), R.color.accent_indigo);
+
+        switchScrollFullscreen.setChecked(AppSettings.isScrollSliderShowFullscreen(ctx));
+        switchScrollAutoFade.setChecked(AppSettings.isScrollSliderAutoFade(ctx));
+        switchScrollSliderInvert.setChecked(AppSettings.isScrollSliderInvert(ctx));
+
+        int heightDp = AppSettings.getScrollSliderHeightDp(ctx);
+        int heightProgress = Math.max(0, Math.min(26, Math.round((heightDp - 120) / 10f)));
+        seekScrollSliderHeight.setProgress(heightProgress);
+        txtScrollSliderHeightVal.setText(ctx.getString(R.string.settings_dp_format, 120 + heightProgress * 10));
+
+        int widthDp = AppSettings.getScrollSliderWidthDp(ctx);
+        int widthProgress = Math.max(0, Math.min(16, Math.round((widthDp - 36) / 2f)));
+        seekScrollSliderWidth.setProgress(widthProgress);
+        txtScrollSliderWidthVal.setText(ctx.getString(R.string.settings_dp_format, 36 + widthProgress * 2));
+
+        int opacityPct = AppSettings.getScrollSliderOpacity(ctx);
+        int opacityProgress = Math.max(0, Math.min(17, Math.round((opacityPct - 15) / 5f)));
+        seekScrollSliderOpacity.setProgress(opacityProgress);
+        txtScrollSliderOpacityVal.setText(ctx.getString(R.string.settings_pct_format, 15 + opacityProgress * 5));
+
+        float sliderSpeed = AppSettings.getScrollSliderSensitivity(ctx);
+        int speedProgress = Math.max(0, Math.min(25, Math.round((sliderSpeed - 0.5f) / 0.1f)));
+        seekScrollSliderSpeed.setProgress(speedProgress);
+        txtScrollSliderSpeedVal.setText(String.format(Locale.US, "%.1fx", 0.5f + speedProgress * 0.1f));
 
         isBindingUi = false;
     }
@@ -243,6 +321,17 @@ public class AppSettingsDialog extends Dialog {
         btnFps30.setOnClickListener(v -> setFps(v, 30));
         btnFps60.setOnClickListener(v -> setFps(v, 60));
 
+        btnQualityAuto.setOnClickListener(v -> setQualityMode(v, AppSettings.QUALITY_AUTO));
+        btnQuality540.setOnClickListener(v -> setQualityMode(v, AppSettings.QUALITY_540));
+        btnQuality720.setOnClickListener(v -> setQualityMode(v, AppSettings.QUALITY_720));
+        btnQuality1080.setOnClickListener(v -> setQualityMode(v, AppSettings.QUALITY_1080));
+
+        switchShowPcCursor.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isBindingUi) return;
+            AppSettings.setShowPcCursor(getContext(), isChecked);
+            notifyChanged();
+        });
+
         btnSingleZoom10.setOnClickListener(v -> setSingleZoom(v, 1.0f));
         btnSingleZoom15.setOnClickListener(v -> setSingleZoom(v, 1.5f));
         btnSingleZoom20.setOnClickListener(v -> setSingleZoom(v, 2.0f));
@@ -309,6 +398,116 @@ public class AppSettingsDialog extends Dialog {
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {}
         });
+
+        btnScrollModeSlider.setOnClickListener(v -> setScrollMode(v, AppSettings.SCROLL_MODE_SLIDER));
+        btnScrollModeButtons.setOnClickListener(v -> setScrollMode(v, AppSettings.SCROLL_MODE_BUTTONS));
+        btnScrollModeBoth.setOnClickListener(v -> setScrollMode(v, AppSettings.SCROLL_MODE_BOTH));
+
+        btnScrollArrowsTop.setOnClickListener(v -> setScrollArrows(v, AppSettings.SCROLL_ARROWS_TOP));
+        btnScrollArrowsEnds.setOnClickListener(v -> setScrollArrows(v, AppSettings.SCROLL_ARROWS_ENDS));
+        btnScrollArrowsHidden.setOnClickListener(v -> setScrollArrows(v, AppSettings.SCROLL_ARROWS_HIDDEN));
+
+        switchScrollFullscreen.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isBindingUi) return;
+            AppSettings.setScrollSliderShowFullscreen(getContext(), isChecked);
+            notifyChanged();
+        });
+        switchScrollAutoFade.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isBindingUi) return;
+            AppSettings.setScrollSliderAutoFade(getContext(), isChecked);
+            notifyChanged();
+        });
+        switchScrollSliderInvert.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isBindingUi) return;
+            AppSettings.setScrollSliderInvert(getContext(), isChecked);
+            notifyChanged();
+        });
+
+        seekScrollSliderHeight.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int dp = 120 + progress * 10;
+                txtScrollSliderHeightVal.setText(getContext().getString(R.string.settings_dp_format, dp));
+                if (fromUser && !isBindingUi) {
+                    AppSettings.setScrollSliderHeightDp(getContext(), dp);
+                    notifyChanged();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+
+        seekScrollSliderWidth.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int dp = 36 + progress * 2;
+                txtScrollSliderWidthVal.setText(getContext().getString(R.string.settings_dp_format, dp));
+                if (fromUser && !isBindingUi) {
+                    AppSettings.setScrollSliderWidthDp(getContext(), dp);
+                    notifyChanged();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+
+        seekScrollSliderOpacity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int pct = 15 + progress * 5;
+                txtScrollSliderOpacityVal.setText(getContext().getString(R.string.settings_pct_format, pct));
+                if (fromUser && !isBindingUi) {
+                    AppSettings.setScrollSliderOpacity(getContext(), pct);
+                    notifyChanged();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+
+        seekScrollSliderSpeed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                float val = 0.5f + progress * 0.1f;
+                txtScrollSliderSpeedVal.setText(String.format(Locale.US, "%.1fx", val));
+                if (fromUser && !isBindingUi) {
+                    AppSettings.setScrollSliderSensitivity(getContext(), val);
+                    notifyChanged();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+    }
+
+    private void setScrollMode(View v, String mode) {
+        haptic(v);
+        AppSettings.setScrollControlMode(getContext(), mode);
+        loadValuesToUi();
+        notifyChanged();
+    }
+
+    private void setScrollArrows(View v, String mode) {
+        haptic(v);
+        AppSettings.setScrollSliderArrows(getContext(), mode);
+        loadValuesToUi();
+        notifyChanged();
     }
 
     private void setSpanZoom(View v, float zoom) {
@@ -328,6 +527,13 @@ public class AppSettingsDialog extends Dialog {
     private void setFps(View v, int fps) {
         haptic(v);
         AppSettings.setScreenFps(getContext(), fps);
+        loadValuesToUi();
+        notifyChanged();
+    }
+
+    private void setQualityMode(View v, String mode) {
+        haptic(v);
+        AppSettings.setScreenQualityMode(getContext(), mode);
         loadValuesToUi();
         notifyChanged();
     }

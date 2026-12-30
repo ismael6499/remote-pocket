@@ -194,6 +194,16 @@ const screenSubscribers = new Set();
 
 let currentScreenFps = 30;
 let currentMonitorIndex = 0;
+let showPcCursor = false;
+let screenQualityMode = 'auto'; // 'auto' | '540' | '720' | '1080'
+let autoStreamHeight = 720;
+let autoStreamQuality = 70;
+let autoHealthyWindows = 0;
+let droppedFramesInWindow = 0;
+let maxBufferedInWindow = 0;
+let autoAdaptTimer = null;
+let lastCursorShape = 'arrow';
+const MAX_WS_BUFFER_BYTES = 192 * 1024;
 let cachedMonitorsInfo = { count: 1, active: 0, monitors: [{ index: 0, name: 'Display 1', w: 1920, h: 1080, primary: true }] };
 
 let cachedKeyboardLayout = 'ESP';
@@ -257,17 +267,103 @@ function qualityForFps(fps) {
   return '85';
 }
 
+function getEffectiveStreamParams() {
+  if (screenQualityMode === '540') return { height: 540, quality: 62 };
+  if (screenQualityMode === '720') return { height: 720, quality: 72 };
+  if (screenQualityMode === '1080') return { height: 1080, quality: 80 };
+  return { height: autoStreamHeight, quality: autoStreamQuality };
+}
+
+function pushStreamParamsToHelper() {
+  if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
+    const params = getEffectiveStreamParams();
+    try {
+      screenStreamProcess.stdin.write(`height ${params.height}\n`);
+      screenStreamProcess.stdin.write(`quality ${params.quality}\n`);
+    } catch (e) {}
+  }
+}
+
+function startAutoAdaptLoop() {
+  if (autoAdaptTimer) return;
+  autoAdaptTimer = setInterval(() => {
+    if (!screenStreamProcess || screenSubscribers.size === 0 || screenQualityMode !== 'auto') {
+      droppedFramesInWindow = 0;
+      maxBufferedInWindow = 0;
+      return;
+    }
+    const drops = droppedFramesInWindow;
+    const peakBuf = maxBufferedInWindow;
+    droppedFramesInWindow = 0;
+    maxBufferedInWindow = 0;
+
+    if (drops > 0 || peakBuf > 96 * 1024) {
+      autoHealthyWindows = 0;
+      const prevH = autoStreamHeight;
+      if (autoStreamHeight > 720) {
+        autoStreamHeight = 720;
+        autoStreamQuality = 68;
+      } else if (autoStreamHeight > 540) {
+        autoStreamHeight = 540;
+        autoStreamQuality = 56;
+      } else if (autoStreamQuality > 48) {
+        autoStreamQuality = Math.max(48, autoStreamQuality - 6);
+      }
+      if (autoStreamHeight !== prevH || drops > 1) {
+        console.log(`[ScreenStream] Auto quality step DOWN -> ${autoStreamHeight}p q=${autoStreamQuality} (drops=${drops}, peakBuf=${peakBuf})`);
+        pushStreamParamsToHelper();
+      }
+    } else if (peakBuf < 32 * 1024) {
+      autoHealthyWindows++;
+      if (autoHealthyWindows >= 3) {
+        autoHealthyWindows = 0;
+        let changed = false;
+        if (autoStreamQuality < 56) {
+          autoStreamQuality = 56;
+          changed = true;
+        } else if (autoStreamHeight < 720) {
+          autoStreamHeight = 720;
+          autoStreamQuality = 68;
+          changed = true;
+        } else if (autoStreamHeight < 1080) {
+          autoStreamHeight = 1080;
+          autoStreamQuality = 76;
+          changed = true;
+        }
+        if (changed) {
+          console.log(`[ScreenStream] Auto quality step UP -> ${autoStreamHeight}p q=${autoStreamQuality}`);
+          pushStreamParamsToHelper();
+        }
+      }
+    } else {
+      autoHealthyWindows = 0;
+    }
+  }, 1500);
+}
+
+function stopAutoAdaptLoop() {
+  if (autoAdaptTimer) {
+    clearInterval(autoAdaptTimer);
+    autoAdaptTimer = null;
+  }
+  autoHealthyWindows = 0;
+  droppedFramesInWindow = 0;
+  maxBufferedInWindow = 0;
+}
+
 function startScreenStreamer(fps = currentScreenFps) {
   if (screenStreamProcess) return;
   if (!fs.existsSync(INPUT_HELPER_PATH)) return;
 
   const targetFps = Math.max(1, Math.min(60, fps));
-  const q = qualityForFps(targetFps);
-  console.log(`[ScreenStream] Starting on-demand screen stream (Monitor ${currentMonitorIndex}, ${targetFps} FPS, ${q}% quality, 1080p Full HD)...`);
+  const { height, quality } = getEffectiveStreamParams();
+  lastCursorShape = '';
+  console.log(`[ScreenStream] Starting on-demand screen stream (Monitor ${currentMonitorIndex}, ${targetFps} FPS, mode=${screenQualityMode}, ${height}p, ${quality}% quality, showCursor=${showPcCursor})...`);
   try {
-    screenStreamProcess = spawn(INPUT_HELPER_PATH, ['--stream', String(targetFps), q, '1080', String(currentMonitorIndex)], {
+    screenStreamProcess = spawn(INPUT_HELPER_PATH, ['--stream', String(targetFps), String(quality), String(height), String(currentMonitorIndex), showPcCursor ? '1' : '0'], {
       stdio: ['pipe', 'pipe', 'ignore']
     });
+    startAutoAdaptLoop();
 
     let buffer = '';
     screenStreamProcess.stdout.on('data', (chunk) => {
@@ -277,7 +373,18 @@ function startScreenStreamer(fps = currentScreenFps) {
 
       for (let line of lines) {
         line = line.trim();
-        if (line.startsWith('FRAME:')) {
+        if (line.startsWith('CURSOR_SHAPE:')) {
+          const shape = line.substring(13).trim() || 'arrow';
+          if (shape !== lastCursorShape) {
+            lastCursorShape = shape;
+            const shapePayload = JSON.stringify({ type: 'cursor_shape', shape });
+            for (const client of screenSubscribers) {
+              if (client.readyState === WebSocket.OPEN) {
+                try { client.send(shapePayload); } catch (e) {}
+              }
+            }
+          }
+        } else if (line.startsWith('FRAME:')) {
           const rest = line.substring(6);
           const colonIdx = rest.indexOf(':');
           let metaHeader = null;
@@ -304,9 +411,15 @@ function startScreenStreamer(fps = currentScreenFps) {
           try {
             const jpegBuffer = Buffer.from(b64, 'base64');
             const payload = metaHeader ? Buffer.concat([metaHeader, jpegBuffer]) : jpegBuffer;
-            // Broadcast binary payload to all subscribed WebSocket clients
+            // Broadcast binary payload with backpressure drop so stale frames never queue up
             for (const client of screenSubscribers) {
               if (client.readyState === WebSocket.OPEN) {
+                const buf = client.bufferedAmount || 0;
+                if (buf > maxBufferedInWindow) maxBufferedInWindow = buf;
+                if (buf > MAX_WS_BUFFER_BYTES) {
+                  droppedFramesInWindow++;
+                  continue;
+                }
                 client.send(payload, { binary: true });
               }
             }
@@ -320,19 +433,23 @@ function startScreenStreamer(fps = currentScreenFps) {
     screenStreamProcess.on('exit', () => {
       console.log('[ScreenStream] Screen streamer stopped.');
       screenStreamProcess = null;
+      stopAutoAdaptLoop();
     });
 
     screenStreamProcess.on('error', (err) => {
       console.error('[ScreenStream] Stream process error:', err.message);
       screenStreamProcess = null;
+      stopAutoAdaptLoop();
     });
   } catch (err) {
     console.error('[ScreenStream] Failed to start stream process:', err.message);
     screenStreamProcess = null;
+    stopAutoAdaptLoop();
   }
 }
 
 function stopScreenStreamer() {
+  stopAutoAdaptLoop();
   if (screenStreamProcess) {
     console.log('[ScreenStream] No subscribers active. Stopping streamer (0% CPU mode)...');
     try {
@@ -1163,6 +1280,39 @@ function handleWebSocketMessage(ws, data) {
         }
         try {
           ws.send(JSON.stringify({ type: 'screen_fps_updated', fps: newFps }));
+        } catch (e) {}
+      }
+      break;
+
+    case 'set_show_pc_cursor':
+      showPcCursor = Boolean(data.show);
+      console.log(`[ScreenStream] Show PC cursor in frames: ${showPcCursor}`);
+      if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
+        try {
+          screenStreamProcess.stdin.write(`cursor ${showPcCursor ? 1 : 0}\n`);
+        } catch (e) {}
+      }
+      try {
+        ws.send(JSON.stringify({ type: 'show_pc_cursor_updated', show: showPcCursor }));
+      } catch (e) {}
+      break;
+
+    case 'set_screen_quality':
+      if (typeof data.mode === 'string') {
+        const allowed = ['auto', '540', '720', '1080'];
+        const nextMode = allowed.includes(data.mode) ? data.mode : 'auto';
+        screenQualityMode = nextMode;
+        if (nextMode === 'auto') {
+          autoStreamHeight = 720;
+          autoStreamQuality = 70;
+          autoHealthyWindows = 0;
+          droppedFramesInWindow = 0;
+          maxBufferedInWindow = 0;
+        }
+        console.log(`[ScreenStream] Quality mode set to: ${screenQualityMode}`);
+        pushStreamParamsToHelper();
+        try {
+          ws.send(JSON.stringify({ type: 'screen_quality_updated', mode: screenQualityMode }));
         } catch (e) {}
       }
       break;
