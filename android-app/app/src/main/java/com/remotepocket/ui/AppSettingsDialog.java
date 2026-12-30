@@ -49,9 +49,11 @@ public class AppSettingsDialog extends Dialog {
     private MaterialButton btnScrollModeSlider, btnScrollModeButtons, btnScrollModeBoth;
     private MaterialButton btnScrollArrowsTop, btnScrollArrowsEnds, btnScrollArrowsHidden;
     private View layoutScrollSliderSettings;
-    private SwitchMaterial switchScrollFullscreen, switchScrollAutoFade, switchScrollSliderInvert;
-    private SeekBar seekScrollSliderHeight, seekScrollSliderWidth, seekScrollSliderOpacity, seekScrollSliderSpeed;
-    private TextView txtScrollSliderHeightVal, txtScrollSliderWidthVal, txtScrollSliderOpacityVal, txtScrollSliderSpeedVal;
+    private SwitchMaterial switchScrollFullscreen, switchScrollAutoFade, switchScrollSliderInvert, switchScrollCoast;
+    private View layoutScrollCoastOptions;
+    private MaterialButton btnCoastModeDistance, btnCoastModeProgressive, btnCoastModeConstant;
+    private SeekBar seekScrollSliderHeight, seekScrollSliderWidth, seekScrollSliderOpacity, seekScrollSliderSpeed, seekScrollCoastSpeed;
+    private TextView txtScrollSliderHeightVal, txtScrollSliderWidthVal, txtScrollSliderOpacityVal, txtScrollSliderSpeedVal, txtScrollCoastSpeedVal;
 
     private boolean isBindingUi = false;
 
@@ -133,14 +135,21 @@ public class AppSettingsDialog extends Dialog {
         switchScrollFullscreen = findViewById(R.id.switchScrollFullscreen);
         switchScrollAutoFade = findViewById(R.id.switchScrollAutoFade);
         switchScrollSliderInvert = findViewById(R.id.switchScrollSliderInvert);
+        switchScrollCoast = findViewById(R.id.switchScrollCoast);
+        layoutScrollCoastOptions = findViewById(R.id.layoutScrollCoastOptions);
+        btnCoastModeDistance = findViewById(R.id.btnCoastModeDistance);
+        btnCoastModeProgressive = findViewById(R.id.btnCoastModeProgressive);
+        btnCoastModeConstant = findViewById(R.id.btnCoastModeConstant);
         seekScrollSliderHeight = findViewById(R.id.seekScrollSliderHeight);
         seekScrollSliderWidth = findViewById(R.id.seekScrollSliderWidth);
         seekScrollSliderOpacity = findViewById(R.id.seekScrollSliderOpacity);
         seekScrollSliderSpeed = findViewById(R.id.seekScrollSliderSpeed);
+        seekScrollCoastSpeed = findViewById(R.id.seekScrollCoastSpeed);
         txtScrollSliderHeightVal = findViewById(R.id.txtScrollSliderHeightVal);
         txtScrollSliderWidthVal = findViewById(R.id.txtScrollSliderWidthVal);
         txtScrollSliderOpacityVal = findViewById(R.id.txtScrollSliderOpacityVal);
         txtScrollSliderSpeedVal = findViewById(R.id.txtScrollSliderSpeedVal);
+        txtScrollCoastSpeedVal = findViewById(R.id.txtScrollCoastSpeedVal);
     }
 
     private void loadValuesToUi() {
@@ -239,6 +248,20 @@ public class AppSettingsDialog extends Dialog {
         int speedProgress = Math.max(0, Math.min(25, Math.round((sliderSpeed - 0.5f) / 0.1f)));
         seekScrollSliderSpeed.setProgress(speedProgress);
         txtScrollSliderSpeedVal.setText(String.format(Locale.US, "%.1fx", 0.5f + speedProgress * 0.1f));
+
+        boolean coastOn = AppSettings.isScrollSliderCoastEnabled(ctx);
+        switchScrollCoast.setChecked(coastOn);
+        layoutScrollCoastOptions.setVisibility(coastOn ? View.VISIBLE : View.GONE);
+
+        String coastMode = AppSettings.getScrollSliderCoastMode(ctx);
+        styleOptionButton(btnCoastModeDistance, AppSettings.SCROLL_COAST_DISTANCE.equals(coastMode), R.color.accent_cyan);
+        styleOptionButton(btnCoastModeProgressive, AppSettings.SCROLL_COAST_PROGRESSIVE.equals(coastMode), R.color.accent_emerald);
+        styleOptionButton(btnCoastModeConstant, AppSettings.SCROLL_COAST_CONSTANT.equals(coastMode), R.color.accent_indigo);
+
+        float coastSpd = AppSettings.getScrollSliderCoastSpeed(ctx);
+        int coastSpeedProgress = Math.max(0, Math.min(25, Math.round((coastSpd - 0.5f) / 0.1f)));
+        seekScrollCoastSpeed.setProgress(coastSpeedProgress);
+        txtScrollCoastSpeedVal.setText(String.format(Locale.US, "%.1fx", 0.5f + coastSpeedProgress * 0.1f));
 
         isBindingUi = false;
     }
@@ -422,6 +445,16 @@ public class AppSettingsDialog extends Dialog {
             AppSettings.setScrollSliderInvert(getContext(), isChecked);
             notifyChanged();
         });
+        switchScrollCoast.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isBindingUi) return;
+            AppSettings.setScrollSliderCoastEnabled(getContext(), isChecked);
+            layoutScrollCoastOptions.setVisibility(isChecked ? View.VISIBLE : View.GONE);
+            notifyChanged();
+        });
+
+        btnCoastModeDistance.setOnClickListener(v -> setCoastMode(v, AppSettings.SCROLL_COAST_DISTANCE));
+        btnCoastModeProgressive.setOnClickListener(v -> setCoastMode(v, AppSettings.SCROLL_COAST_PROGRESSIVE));
+        btnCoastModeConstant.setOnClickListener(v -> setCoastMode(v, AppSettings.SCROLL_COAST_CONSTANT));
 
         seekScrollSliderHeight.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -494,6 +527,31 @@ public class AppSettingsDialog extends Dialog {
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {}
         });
+
+        seekScrollCoastSpeed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                float val = 0.5f + progress * 0.1f;
+                txtScrollCoastSpeedVal.setText(String.format(Locale.US, "%.1fx", val));
+                if (fromUser && !isBindingUi) {
+                    AppSettings.setScrollSliderCoastSpeed(getContext(), val);
+                    notifyChanged();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+    }
+
+    private void setCoastMode(View v, String mode) {
+        haptic(v);
+        AppSettings.setScrollSliderCoastMode(getContext(), mode);
+        loadValuesToUi();
+        notifyChanged();
     }
 
     private void setScrollMode(View v, String mode) {

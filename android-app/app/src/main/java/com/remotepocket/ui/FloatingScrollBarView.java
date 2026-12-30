@@ -30,6 +30,7 @@ public class FloatingScrollBarView extends FrameLayout {
     private static final int ARROW_SCROLL_STEP = 120;
     private static final long REPEAT_INITIAL_DELAY_MS = 280L;
     private static final long REPEAT_INTERVAL_MS = 65L;
+    private static final long COAST_INTERVAL_MS = 35L;
     private static final long AUTO_FADE_DELAY_MS = 3000L;
     private static final long LONG_PRESS_DRAG_MS = 350L;
     private static final int EDGE_MARGIN_DP = 10;
@@ -61,6 +62,9 @@ public class FloatingScrollBarView extends FrameLayout {
     private String arrowsMode = AppSettings.SCROLL_ARROWS_TOP;
     private float scrollSensitivity = 1.2f;
     private boolean invertScroll = false;
+    private boolean coastEnabled = true;
+    private String coastMode = AppSettings.SCROLL_COAST_DISTANCE;
+    private float coastSpeed = 1.2f;
     private boolean hapticEnabled = true;
 
     // Continuous scroll tracking
@@ -68,6 +72,13 @@ public class FloatingScrollBarView extends FrameLayout {
     private float scrollAccumulator = 0f;
     private float thumbOffsetY = 0f;
     private boolean isScrollingTrack = false;
+
+    // Edge coast (auto-scroll when holding near top/bottom end of track)
+    private boolean isCoasting = false;
+    private int coastEdgeDir = 0; // -1 = top edge, +1 = bottom edge
+    private float coastEdgeFactor = 0f;
+    private float coastAccumulator = 0f;
+    private long coastStartTimeMs = 0L;
 
     // Repositioning (long-press drag) tracking
     private boolean isRepositioning = false;
@@ -89,6 +100,36 @@ public class FloatingScrollBarView extends FrameLayout {
             sendScrollStep(activeRepeatDelta);
             triggerLightHaptic();
             handler.postDelayed(this, REPEAT_INTERVAL_MS);
+        }
+    };
+
+    private final Runnable coastScrollRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isScrollingTrack || !coastEnabled || coastEdgeDir == 0) {
+                stopCoasting();
+                return;
+            }
+            float curveMult;
+            if (AppSettings.SCROLL_COAST_PROGRESSIVE.equals(coastMode)) {
+                float holdSec = Math.max(0f, (android.os.SystemClock.uptimeMillis() - coastStartTimeMs) / 1000f);
+                float timeRamp = 1.0f + Math.min(holdSec / 1.8f, 1.0f);
+                curveMult = (0.25f + 1.15f * coastEdgeFactor) * timeRamp;
+            } else if (AppSettings.SCROLL_COAST_CONSTANT.equals(coastMode)) {
+                curveMult = 0.95f;
+            } else {
+                // Default: proportional purely to distance inside edge zone
+                curveMult = 0.25f + 1.35f * (coastEdgeFactor * coastEdgeFactor);
+            }
+            float scrollDir = invertScroll ? -1f : 1f;
+            float delta = coastEdgeDir * scrollDir * 28f * curveMult * coastSpeed * scrollSensitivity;
+            coastAccumulator += delta;
+            int step = Math.round(coastAccumulator);
+            if (Math.abs(step) >= 12) {
+                sendScrollStep(step);
+                coastAccumulator -= step;
+            }
+            handler.postDelayed(this, COAST_INTERVAL_MS);
         }
     };
 
@@ -166,6 +207,9 @@ public class FloatingScrollBarView extends FrameLayout {
         arrowsMode = AppSettings.getScrollSliderArrows(ctx);
         scrollSensitivity = AppSettings.getScrollSliderSensitivity(ctx);
         invertScroll = AppSettings.isScrollSliderInvert(ctx);
+        coastEnabled = AppSettings.isScrollSliderCoastEnabled(ctx);
+        coastMode = AppSettings.getScrollSliderCoastMode(ctx);
+        coastSpeed = AppSettings.getScrollSliderCoastSpeed(ctx);
         isCollapsed = AppSettings.isScrollSliderCollapsed(ctx);
         hapticEnabled = AppSettings.isHapticEnabled(ctx);
 
@@ -234,6 +278,7 @@ public class FloatingScrollBarView extends FrameLayout {
         handler.removeCallbacks(autoFadeRunnable);
         handler.removeCallbacks(repeatScrollRunnable);
         handler.removeCallbacks(startDragRunnable);
+        stopCoasting();
         isArrowHeld = false;
         isRepositioning = false;
         isDragCandidate = false;
@@ -241,6 +286,69 @@ public class FloatingScrollBarView extends FrameLayout {
         setActiveVisualState(false);
         setScaleX(1.0f);
         setScaleY(1.0f);
+    }
+
+    private void updateCoastState(float localY) {
+        if (!coastEnabled || !isScrollingTrack) {
+            stopCoasting();
+            return;
+        }
+        int trackH = scrollTrackArea != null ? scrollTrackArea.getHeight() : 0;
+        if (trackH <= 0) {
+            stopCoasting();
+            return;
+        }
+        float edgeZonePx = Math.max(dpToPx(16), Math.min(dpToPx(44), trackH * 0.22f));
+        int nextDir = 0;
+        float nextFactor = 0f;
+        if (localY <= edgeZonePx) {
+            nextDir = -1;
+            nextFactor = Math.max(0f, Math.min(1f, (edgeZonePx - localY) / edgeZonePx));
+        } else if (localY >= trackH - edgeZonePx) {
+            nextDir = 1;
+            nextFactor = Math.max(0f, Math.min(1f, (localY - (trackH - edgeZonePx)) / edgeZonePx));
+        }
+
+        if (nextDir != 0) {
+            boolean dirChanged = (nextDir != coastEdgeDir);
+            coastEdgeDir = nextDir;
+            coastEdgeFactor = nextFactor;
+            if (!isCoasting || dirChanged) {
+                isCoasting = true;
+                coastStartTimeMs = android.os.SystemClock.uptimeMillis();
+                coastAccumulator = 0f;
+                triggerLightHaptic();
+                setCoastVisualState(true);
+                handler.removeCallbacks(coastScrollRunnable);
+                handler.postDelayed(coastScrollRunnable, COAST_INTERVAL_MS);
+            }
+        } else if (isCoasting) {
+            stopCoasting();
+        }
+    }
+
+    private void stopCoasting() {
+        handler.removeCallbacks(coastScrollRunnable);
+        boolean wasCoasting = isCoasting;
+        isCoasting = false;
+        coastEdgeDir = 0;
+        coastEdgeFactor = 0f;
+        coastAccumulator = 0f;
+        if (wasCoasting) {
+            setCoastVisualState(false);
+        }
+    }
+
+    private void setCoastVisualState(boolean coasting) {
+        if (viewScrollThumb == null) return;
+        if (coasting) {
+            viewScrollThumb.setBackgroundTintList(ColorStateList.valueOf(ContextCompat.getColor(getContext(), R.color.accent_cyan)));
+            viewScrollThumb.animate().scaleX(1.28f).scaleY(1.08f).setDuration(110).start();
+        } else {
+            int tintRes = isScrollingTrack ? R.color.accent_cyan : R.color.text_secondary;
+            viewScrollThumb.setBackgroundTintList(ColorStateList.valueOf(ContextCompat.getColor(getContext(), tintRes)));
+            viewScrollThumb.animate().scaleX(1.0f).scaleY(1.0f).setDuration(120).start();
+        }
     }
 
     private boolean isAutoFadeEligible() {
@@ -324,15 +432,19 @@ public class FloatingScrollBarView extends FrameLayout {
                         thumbOffsetY = Math.max(-maxThumbShift, Math.min(maxThumbShift, thumbOffsetY + deltaY * 0.65f));
                         viewScrollThumb.setTranslationY(thumbOffsetY);
                     }
+                    updateCoastState(event.getY());
                     return true;
 
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     isScrollingTrack = false;
+                    stopCoasting();
                     scrollAccumulator = 0f;
                     thumbOffsetY = 0f;
                     viewScrollThumb.animate()
                             .translationY(0f)
+                            .scaleX(1.0f)
+                            .scaleY(1.0f)
                             .setDuration(180)
                             .setInterpolator(new DecelerateInterpolator())
                             .start();

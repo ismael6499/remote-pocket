@@ -285,4 +285,11 @@
     <string name="settings_quality_1080">1080p</string>
     <string name="settings_show_pc_cursor">Mostrar Cursor de PC en el Video</string>
     <string name="settings_show_pc_cursor_desc">Oculto por defecto para evitar el doble cursor atrasado. El celular dibuja uno instantáneo con la forma real.</string>
+    <string name="settings_scroll_coast_enabled">Auto-Scroll en Bordes (Coast)</string>
+    <string name="settings_scroll_coast_enabled_desc">Sigue scrolleando solo cuando mantenés el dedo cerca del extremo superior o inferior del deslizable.</string>
+    <string name="settings_scroll_coast_mode">Curva de Velocidad del Coast</string>
+    <string name="settings_scroll_coast_distance">Distancia</string>
+    <string name="settings_scroll_coast_progressive">Progresiva</string>
+    <string name="settings_scroll_coast_constant">Constante</string>
+    <string name="settings_scroll_coast_speed">Velocidad del Coast</string>
 </resources>

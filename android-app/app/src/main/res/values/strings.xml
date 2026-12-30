@@ -285,4 +285,11 @@
     <string name="settings_quality_1080">1080p</string>
     <string name="settings_show_pc_cursor">Show PC Cursor in Video</string>
     <string name="settings_show_pc_cursor_desc">Off by default to hide the lagging ghost cursor. The phone draws an instant cursor with real Windows shapes.</string>
+    <string name="settings_scroll_coast_enabled">Edge Coast Auto-Scroll</string>
+    <string name="settings_scroll_coast_enabled_desc">Keep scrolling automatically when holding your finger near the top or bottom edge of the slider.</string>
+    <string name="settings_scroll_coast_mode">Coast Speed Curve</string>
+    <string name="settings_scroll_coast_distance">Distance</string>
+    <string name="settings_scroll_coast_progressive">Progressive</string>
+    <string name="settings_scroll_coast_constant">Constant</string>
+    <string name="settings_scroll_coast_speed">Coast Speed</string>
 </resources>

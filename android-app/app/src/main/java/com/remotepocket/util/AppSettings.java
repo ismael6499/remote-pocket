@@ -25,6 +25,10 @@ public final class AppSettings {
     public static final String SCROLL_ARROWS_ENDS = "ends";
     public static final String SCROLL_ARROWS_HIDDEN = "hidden";
 
+    public static final String SCROLL_COAST_DISTANCE = "distance";
+    public static final String SCROLL_COAST_PROGRESSIVE = "progressive";
+    public static final String SCROLL_COAST_CONSTANT = "constant";
+
     public static final String QUALITY_AUTO = "auto";
     public static final String QUALITY_540 = "540";
     public static final String QUALITY_720 = "720";
@@ -57,6 +61,9 @@ public final class AppSettings {
     public static final String KEY_SCROLL_SLIDER_AUTO_FADE = "pref_scroll_slider_auto_fade";
     public static final String KEY_SCROLL_SLIDER_SENSITIVITY = "pref_scroll_slider_sensitivity";
     public static final String KEY_SCROLL_SLIDER_INVERT = "pref_scroll_slider_invert";
+    public static final String KEY_SCROLL_SLIDER_COAST_ENABLED = "pref_scroll_slider_coast_enabled";
+    public static final String KEY_SCROLL_SLIDER_COAST_MODE = "pref_scroll_slider_coast_mode";
+    public static final String KEY_SCROLL_SLIDER_COAST_SPEED = "pref_scroll_slider_coast_speed";
     public static final String KEY_SCROLL_SLIDER_COLLAPSED = "pref_scroll_slider_collapsed";
     public static final String KEY_SCROLL_SLIDER_POS_X_PORT = "pref_scroll_slider_pos_x_port";
     public static final String KEY_SCROLL_SLIDER_POS_Y_PORT = "pref_scroll_slider_pos_y_port";
@@ -277,6 +284,30 @@ public final class AppSettings {
         prefs(context).edit().putBoolean(KEY_SCROLL_SLIDER_INVERT, invert).apply();
     }
 
+    public static boolean isScrollSliderCoastEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_SCROLL_SLIDER_COAST_ENABLED, true);
+    }
+
+    public static void setScrollSliderCoastEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_SCROLL_SLIDER_COAST_ENABLED, enabled).apply();
+    }
+
+    public static String getScrollSliderCoastMode(Context context) {
+        return prefs(context).getString(KEY_SCROLL_SLIDER_COAST_MODE, SCROLL_COAST_DISTANCE);
+    }
+
+    public static void setScrollSliderCoastMode(Context context, String mode) {
+        prefs(context).edit().putString(KEY_SCROLL_SLIDER_COAST_MODE, mode).apply();
+    }
+
+    public static float getScrollSliderCoastSpeed(Context context) {
+        return Math.max(0.5f, Math.min(3.0f, prefs(context).getFloat(KEY_SCROLL_SLIDER_COAST_SPEED, 1.2f)));
+    }
+
+    public static void setScrollSliderCoastSpeed(Context context, float speed) {
+        prefs(context).edit().putFloat(KEY_SCROLL_SLIDER_COAST_SPEED, Math.max(0.5f, Math.min(3.0f, speed))).apply();
+    }
+
     public static boolean isScrollSliderCollapsed(Context context) {
         return prefs(context).getBoolean(KEY_SCROLL_SLIDER_COLLAPSED, false);
     }
@@ -341,6 +372,9 @@ public final class AppSettings {
                 .putBoolean(KEY_SCROLL_SLIDER_AUTO_FADE, true)
                 .putFloat(KEY_SCROLL_SLIDER_SENSITIVITY, 1.2f)
                 .putBoolean(KEY_SCROLL_SLIDER_INVERT, false)
+                .putBoolean(KEY_SCROLL_SLIDER_COAST_ENABLED, true)
+                .putString(KEY_SCROLL_SLIDER_COAST_MODE, SCROLL_COAST_DISTANCE)
+                .putFloat(KEY_SCROLL_SLIDER_COAST_SPEED, 1.2f)
                 .putBoolean(KEY_SCROLL_SLIDER_COLLAPSED, false)
                 .putFloat(KEY_SCROLL_SLIDER_POS_X_PORT, -1f)
                 .putFloat(KEY_SCROLL_SLIDER_POS_Y_PORT, -1f)
