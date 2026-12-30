@@ -323,4 +323,5 @@
     <string name="settings_show_perf_hud_desc">Muestra FPS reales, bitrate, ping, deltas y latencia de captura.</string>
     <string name="perf_hud_waiting">HUD esperando stream…</string>
     <string name="perf_hud_format">%1$d FPS · %2$d kbps · %3$dp q%4$d (%5$s)\n%6$s · %7$d+%8$dms · RTT %9$dms · Δ%10$d/F%11$d · drop %12$d</string>
+    <string name="perf_hud_local_format">%1$d FPS · %2$d kbps · %3$dp\nCliente · RTT %4$dms · Δ%5$d/F%6$d (actualizar agente PC)</string>
 </resources>

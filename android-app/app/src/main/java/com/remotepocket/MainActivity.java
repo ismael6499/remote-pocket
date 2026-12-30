@@ -101,6 +101,29 @@ public class MainActivity extends AppCompatActivity {
     private TextView txtClipboardPreview;
     private TextView txtPerfHud;
     private long lastRttMs = 0L;
+    private long lastServerStatsMs = 0L;
+    private final java.util.concurrent.atomic.AtomicInteger localHudFrames = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger localHudDeltas = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger localHudFulls = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicLong localHudBytes = new java.util.concurrent.atomic.AtomicLong();
+    private final Runnable localHudTickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!AppSettings.isShowPerfHud(MainActivity.this)) return;
+            long now = android.os.SystemClock.uptimeMillis();
+            int f = localHudFrames.getAndSet(0);
+            int d = localHudDeltas.getAndSet(0);
+            int full = localHudFulls.getAndSet(0);
+            long b = localHudBytes.getAndSet(0L);
+            if (txtPerfHud != null && (now - lastServerStatsMs) > 2200L) {
+                int kbps = (int) Math.round((b * 8.0) / 1000.0);
+                int h = (screenCanvasBmp != null && !screenCanvasBmp.isRecycled()) ? screenCanvasBmp.getHeight() : 0;
+                txtPerfHud.setText(getString(R.string.perf_hud_local_format,
+                        f, kbps, h, lastRttMs, d, full));
+            }
+            handler.postDelayed(this, 1000L);
+        }
+    };
     private final Runnable hudPingRunnable = new Runnable() {
         @Override
         public void run() {
@@ -480,6 +503,8 @@ public class MainActivity extends AppCompatActivity {
                 if (AppSettings.isShowPerfHud(MainActivity.this)) {
                     handler.removeCallbacks(hudPingRunnable);
                     handler.post(hudPingRunnable);
+                    handler.removeCallbacks(localHudTickRunnable);
+                    handler.postDelayed(localHudTickRunnable, 1000L);
                 }
                 if (isScreenMode) {
                     webSocketManager.startScreenStream();
@@ -508,6 +533,10 @@ public class MainActivity extends AppCompatActivity {
                     if (isDelta && prevIsFull) {
                         return;
                     }
+                    localHudFrames.incrementAndGet();
+                    localHudBytes.addAndGet(packet.length);
+                    if (isDelta) localHudDeltas.incrementAndGet();
+                    else localHudFulls.incrementAndGet();
                     latestFrameRef.set(packet);
                     if (isDecodingFrame.compareAndSet(false, true)) {
                         frameDecoderExecutor.execute(MainActivity.this::drainAndDecodeFrames);
@@ -551,7 +580,6 @@ public class MainActivity extends AppCompatActivity {
                     String displayPreview = (preview != null && !preview.isEmpty()) ? preview : text;
                     txtClipboardPreview.setText(getString(R.string.clipboard_banner_title, displayPreview));
                     handler.removeCallbacks(hideClipboardBannerRunnable);
-        handler.removeCallbacks(hudPingRunnable);
                     layoutClipboardBanner.setAlpha(1f);
                     layoutClipboardBanner.setVisibility(View.VISIBLE);
                     handler.postDelayed(hideClipboardBannerRunnable, 6500L);
@@ -573,6 +601,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onStreamStats(JsonObject st) {
                 if (txtPerfHud == null || !AppSettings.isShowPerfHud(MainActivity.this) || st == null) return;
+                lastServerStatsMs = android.os.SystemClock.uptimeMillis();
                 int fps = st.has("fps") ? st.get("fps").getAsInt() : 0;
                 int kbps = st.has("kbps") ? st.get("kbps").getAsInt() : 0;
                 int h = st.has("height") ? st.get("height").getAsInt() : 0;
@@ -1800,8 +1829,10 @@ public class MainActivity extends AppCompatActivity {
             txtPerfHud.setVisibility(showHud ? View.VISIBLE : View.GONE);
         }
         handler.removeCallbacks(hudPingRunnable);
+        handler.removeCallbacks(localHudTickRunnable);
         if (showHud && webSocketManager != null && webSocketManager.isConnected()) {
             handler.post(hudPingRunnable);
+            handler.postDelayed(localHudTickRunnable, 1000L);
         }
 
         if (touchpadView != null) {
@@ -2451,6 +2482,7 @@ public class MainActivity extends AppCompatActivity {
         super.onDestroy();
         handler.removeCallbacks(hideClipboardBannerRunnable);
         handler.removeCallbacks(hudPingRunnable);
+        handler.removeCallbacks(localHudTickRunnable);
         if (floatingScrollBar != null) {
             floatingScrollBar.cleanup();
         }
