@@ -99,6 +99,17 @@ public class MainActivity extends AppCompatActivity {
     private FloatingShortcutsBarView floatingShortcutsBar;
     private LinearLayout layoutClipboardBanner;
     private TextView txtClipboardPreview;
+    private TextView txtPerfHud;
+    private long lastRttMs = 0L;
+    private final Runnable hudPingRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (AppSettings.isShowPerfHud(MainActivity.this) && webSocketManager != null && webSocketManager.isConnected()) {
+                webSocketManager.sendPing();
+                handler.postDelayed(this, 2500L);
+            }
+        }
+    };
     private String pendingPcClipboardText = "";
     private final Runnable hideClipboardBannerRunnable = () -> {
         if (layoutClipboardBanner != null) {
@@ -292,6 +303,7 @@ public class MainActivity extends AppCompatActivity {
         floatingShortcutsBar = findViewById(R.id.floatingShortcutsBar);
         layoutClipboardBanner = findViewById(R.id.layoutClipboardBanner);
         txtClipboardPreview = findViewById(R.id.txtClipboardPreview);
+        txtPerfHud = findViewById(R.id.txtPerfHud);
         btnDoubleClick = findViewById(R.id.btnDoubleClick);
         btnScrollUp = findViewById(R.id.btnScrollUp);
         btnScrollDown = findViewById(R.id.btnScrollDown);
@@ -325,43 +337,90 @@ public class MainActivity extends AppCompatActivity {
     private final java.util.concurrent.ExecutorService frameDecoderExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.atomic.AtomicReference<byte[]> latestFrameRef = new java.util.concurrent.atomic.AtomicReference<>();
     private final java.util.concurrent.atomic.AtomicBoolean isDecodingFrame = new java.util.concurrent.atomic.AtomicBoolean(false);
-    // Double-buffered Bitmap pool (eliminates per-frame GC thrash!)
-    private final Bitmap[] frameBitmapPool = new Bitmap[2];
-    private int framePoolIdx = 0;
-    private final BitmapFactory.Options decodeOptions = new BitmapFactory.Options();
+    // Persistent canvas Bitmap for dirty-rect ('RPKD') compositing + pooled tile decoder
+    private Bitmap screenCanvasBmp = null;
+    private android.graphics.Canvas screenCanvas = null;
+    private Bitmap tileDecodeBmp = null;
+    private final Object canvasLock = new Object();
+    private final BitmapFactory.Options fullDecodeOptions = new BitmapFactory.Options();
+    private final BitmapFactory.Options tileDecodeOptions = new BitmapFactory.Options();
 
     private void drainAndDecodeFrames() {
         try {
-            decodeOptions.inMutable = true;
-            decodeOptions.inSampleSize = 1;
-            decodeOptions.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            byte[] jpegData;
-            while ((jpegData = latestFrameRef.getAndSet(null)) != null) {
+            fullDecodeOptions.inMutable = true;
+            fullDecodeOptions.inSampleSize = 1;
+            fullDecodeOptions.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            tileDecodeOptions.inMutable = true;
+            tileDecodeOptions.inSampleSize = 1;
+            tileDecodeOptions.inPreferredConfig = Bitmap.Config.ARGB_8888;
+
+            byte[] packet;
+            while ((packet = latestFrameRef.getAndSet(null)) != null) {
                 if (!isScreenMode) break;
+                if (packet.length > 20 && packet[0] == 'R' && packet[1] == 'P' && packet[2] == 'K' && packet[3] == 'D') {
+                    final int curX = (packet[4] & 0xFF) | ((packet[5] & 0xFF) << 8);
+                    final int curY = (packet[6] & 0xFF) | ((packet[7] & 0xFF) << 8);
+                    final int scrW = (packet[8] & 0xFF) | ((packet[9] & 0xFF) << 8);
+                    final int scrH = (packet[10] & 0xFF) | ((packet[11] & 0xFF) << 8);
+                    final int dstX = (packet[12] & 0xFF) | ((packet[13] & 0xFF) << 8);
+                    final int dstY = (packet[14] & 0xFF) | ((packet[15] & 0xFF) << 8);
+                    if (screenCanvasBmp == null || screenCanvasBmp.isRecycled() || screenCanvas == null) {
+                        continue; // Wait for next full keyframe
+                    }
+                    tileDecodeOptions.inBitmap = (tileDecodeBmp != null && !tileDecodeBmp.isRecycled()) ? tileDecodeBmp : null;
+                    Bitmap tile = null;
+                    try {
+                        tile = BitmapFactory.decodeByteArray(packet, 20, packet.length - 20, tileDecodeOptions);
+                    } catch (IllegalArgumentException mismatch) {
+                        tileDecodeOptions.inBitmap = null;
+                        tile = BitmapFactory.decodeByteArray(packet, 20, packet.length - 20, tileDecodeOptions);
+                    }
+                    if (tile != null) {
+                        tileDecodeBmp = tile;
+                        final Bitmap finalTile = tile;
+                        runOnUiThread(() -> {
+                            synchronized (canvasLock) {
+                                if (screenCanvas != null && screenCanvasBmp != null && !screenCanvasBmp.isRecycled() && !finalTile.isRecycled()) {
+                                    screenCanvas.drawBitmap(finalTile, dstX, dstY, null);
+                                    if (imgScreenPreview != null) {
+                                        imgScreenPreview.invalidate();
+                                    }
+                                }
+                            }
+                            if (touchpadView != null) {
+                                touchpadView.updateServerCursorPosition(curX, curY, scrW, scrH);
+                            }
+                        });
+                    }
+                    continue;
+                }
+
                 int offset = 0;
                 int curX = -1, curY = -1, scrW = 1920, scrH = 1080;
-                if (jpegData.length > 12 && jpegData[0] == 'R' && jpegData[1] == 'P' && jpegData[2] == 'K' && jpegData[3] == 'T') {
-                    curX = (jpegData[4] & 0xFF) | ((jpegData[5] & 0xFF) << 8);
-                    curY = (jpegData[6] & 0xFF) | ((jpegData[7] & 0xFF) << 8);
-                    scrW = (jpegData[8] & 0xFF) | ((jpegData[9] & 0xFF) << 8);
-                    scrH = (jpegData[10] & 0xFF) | ((jpegData[11] & 0xFF) << 8);
+                if (packet.length > 12 && packet[0] == 'R' && packet[1] == 'P' && packet[2] == 'K' && packet[3] == 'T') {
+                    curX = (packet[4] & 0xFF) | ((packet[5] & 0xFF) << 8);
+                    curY = (packet[6] & 0xFF) | ((packet[7] & 0xFF) << 8);
+                    scrW = (packet[8] & 0xFF) | ((packet[9] & 0xFF) << 8);
+                    scrH = (packet[10] & 0xFF) | ((packet[11] & 0xFF) << 8);
                     offset = 12;
                 }
 
-                int nextSlot = (framePoolIdx + 1) & 1;
-                Bitmap candidate = frameBitmapPool[nextSlot];
-                decodeOptions.inBitmap = (candidate != null && !candidate.isRecycled()) ? candidate : null;
                 Bitmap bmp = null;
-                try {
-                    bmp = BitmapFactory.decodeByteArray(jpegData, offset, jpegData.length - offset, decodeOptions);
-                } catch (IllegalArgumentException mismatch) {
-                    decodeOptions.inBitmap = null;
-                    bmp = BitmapFactory.decodeByteArray(jpegData, offset, jpegData.length - offset, decodeOptions);
+                synchronized (canvasLock) {
+                    fullDecodeOptions.inBitmap = (screenCanvasBmp != null && !screenCanvasBmp.isRecycled()) ? screenCanvasBmp : null;
+                    try {
+                        bmp = BitmapFactory.decodeByteArray(packet, offset, packet.length - offset, fullDecodeOptions);
+                    } catch (IllegalArgumentException mismatch) {
+                        fullDecodeOptions.inBitmap = null;
+                        bmp = BitmapFactory.decodeByteArray(packet, offset, packet.length - offset, fullDecodeOptions);
+                    }
+                    if (bmp != null && (bmp != screenCanvasBmp || screenCanvas == null)) {
+                        screenCanvasBmp = bmp;
+                        screenCanvas = new android.graphics.Canvas(screenCanvasBmp);
+                    }
                 }
                 if (bmp != null) {
-                    frameBitmapPool[nextSlot] = bmp;
-                    framePoolIdx = nextSlot;
-                    final Bitmap finalBmp = bmp;
+                    final Bitmap finalBmp = screenCanvasBmp;
                     final int finalCurX = curX;
                     final int finalCurY = curY;
                     final int finalScrW = scrW;
@@ -369,6 +428,7 @@ public class MainActivity extends AppCompatActivity {
                     runOnUiThread(() -> {
                         if (imgScreenPreview != null && !finalBmp.isRecycled()) {
                             imgScreenPreview.setImageBitmap(finalBmp);
+                            imgScreenPreview.invalidate();
                         }
                         if (touchpadView != null) {
                             touchpadView.updateServerCursorPosition(finalCurX, finalCurY, finalScrW, finalScrH);
@@ -416,6 +476,11 @@ public class MainActivity extends AppCompatActivity {
                 webSocketManager.sendGetMonitors();
                 webSocketManager.sendShowPcCursor(AppSettings.isShowPcCursor(MainActivity.this));
                 webSocketManager.sendScreenQuality(AppSettings.getScreenQualityMode(MainActivity.this));
+                webSocketManager.sendProgressiveSharpness(AppSettings.isProgressiveSharpness(MainActivity.this));
+                if (AppSettings.isShowPerfHud(MainActivity.this)) {
+                    handler.removeCallbacks(hudPingRunnable);
+                    handler.post(hudPingRunnable);
+                }
                 if (isScreenMode) {
                     webSocketManager.startScreenStream();
                     webSocketManager.sendScreenFps(currentFps);
@@ -435,9 +500,15 @@ public class MainActivity extends AppCompatActivity {
             }
 
             @Override
-            public void onScreenFrame(byte[] jpegData) {
-                if (isScreenMode && jpegData != null && jpegData.length > 0) {
-                    latestFrameRef.set(jpegData);
+            public void onScreenFrame(byte[] packet) {
+                if (isScreenMode && packet != null && packet.length > 0) {
+                    byte[] prev = latestFrameRef.get();
+                    boolean isDelta = packet.length > 20 && packet[0] == 'R' && packet[1] == 'P' && packet[2] == 'K' && packet[3] == 'D';
+                    boolean prevIsFull = prev != null && prev.length > 12 && prev[0] == 'R' && prev[1] == 'P' && prev[2] == 'K' && prev[3] == 'T';
+                    if (isDelta && prevIsFull) {
+                        return;
+                    }
+                    latestFrameRef.set(packet);
                     if (isDecodingFrame.compareAndSet(false, true)) {
                         frameDecoderExecutor.execute(MainActivity.this::drainAndDecodeFrames);
                     }
@@ -480,6 +551,7 @@ public class MainActivity extends AppCompatActivity {
                     String displayPreview = (preview != null && !preview.isEmpty()) ? preview : text;
                     txtClipboardPreview.setText(getString(R.string.clipboard_banner_title, displayPreview));
                     handler.removeCallbacks(hideClipboardBannerRunnable);
+        handler.removeCallbacks(hudPingRunnable);
                     layoutClipboardBanner.setAlpha(1f);
                     layoutClipboardBanner.setVisibility(View.VISIBLE);
                     handler.postDelayed(hideClipboardBannerRunnable, 6500L);
@@ -491,6 +563,29 @@ public class MainActivity extends AppCompatActivity {
                 if (touchpadView != null) {
                     touchpadView.setCursorShape(shape);
                 }
+            }
+
+            @Override
+            public void onPong(long rttMs) {
+                lastRttMs = rttMs;
+            }
+
+            @Override
+            public void onStreamStats(JsonObject st) {
+                if (txtPerfHud == null || !AppSettings.isShowPerfHud(MainActivity.this) || st == null) return;
+                int fps = st.has("fps") ? st.get("fps").getAsInt() : 0;
+                int kbps = st.has("kbps") ? st.get("kbps").getAsInt() : 0;
+                int h = st.has("height") ? st.get("height").getAsInt() : 0;
+                int q = st.has("quality") ? st.get("quality").getAsInt() : 0;
+                String mode = st.has("qualityMode") ? st.get("qualityMode").getAsString() : "auto";
+                String engine = st.has("engine") ? st.get("engine").getAsString() : "GDI-Delta";
+                int capMs = st.has("captureMs") ? st.get("captureMs").getAsInt() : 0;
+                int encMs = st.has("encodeMs") ? st.get("encodeMs").getAsInt() : 0;
+                int deltas = st.has("deltas") ? st.get("deltas").getAsInt() : 0;
+                int fulls = st.has("fulls") ? st.get("fulls").getAsInt() : 0;
+                int dropped = st.has("dropped") ? st.get("dropped").getAsInt() : 0;
+                txtPerfHud.setText(getString(R.string.perf_hud_format,
+                        fps, kbps, h, q, mode, engine, capMs, encMs, lastRttMs, deltas, fulls, dropped));
             }
 
             @Override
@@ -796,6 +891,7 @@ public class MainActivity extends AppCompatActivity {
                     Toast.makeText(this, R.string.toast_pc_clipboard_copied, Toast.LENGTH_SHORT).show();
                 }
                 handler.removeCallbacks(hideClipboardBannerRunnable);
+        handler.removeCallbacks(hudPingRunnable);
                 if (layoutClipboardBanner != null) layoutClipboardBanner.setVisibility(View.GONE);
             });
         }
@@ -804,6 +900,7 @@ public class MainActivity extends AppCompatActivity {
             btnDismissBanner.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 handler.removeCallbacks(hideClipboardBannerRunnable);
+        handler.removeCallbacks(hudPingRunnable);
                 if (layoutClipboardBanner != null) layoutClipboardBanner.setVisibility(View.GONE);
             });
         }
@@ -1695,6 +1792,16 @@ public class MainActivity extends AppCompatActivity {
             webSocketManager.sendScreenFps(currentFps);
             webSocketManager.sendShowPcCursor(AppSettings.isShowPcCursor(this));
             webSocketManager.sendScreenQuality(AppSettings.getScreenQualityMode(this));
+            webSocketManager.sendProgressiveSharpness(AppSettings.isProgressiveSharpness(this));
+        }
+
+        boolean showHud = AppSettings.isShowPerfHud(this);
+        if (txtPerfHud != null) {
+            txtPerfHud.setVisibility(showHud ? View.VISIBLE : View.GONE);
+        }
+        handler.removeCallbacks(hudPingRunnable);
+        if (showHud && webSocketManager != null && webSocketManager.isConnected()) {
+            handler.post(hudPingRunnable);
         }
 
         if (touchpadView != null) {
@@ -2343,6 +2450,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         handler.removeCallbacks(hideClipboardBannerRunnable);
+        handler.removeCallbacks(hudPingRunnable);
         if (floatingScrollBar != null) {
             floatingScrollBar.cleanup();
         }
@@ -2355,11 +2463,14 @@ public class MainActivity extends AppCompatActivity {
         try {
             frameDecoderExecutor.shutdown();
         } catch (Exception ignored) {}
-        for (int i = 0; i < frameBitmapPool.length; i++) {
-            if (frameBitmapPool[i] != null && !frameBitmapPool[i].isRecycled()) {
-                frameBitmapPool[i].recycle();
-            }
-            frameBitmapPool[i] = null;
+        if (screenCanvasBmp != null && !screenCanvasBmp.isRecycled()) {
+            screenCanvasBmp.recycle();
         }
+        screenCanvasBmp = null;
+        screenCanvas = null;
+        if (tileDecodeBmp != null && !tileDecodeBmp.isRecycled()) {
+            tileDecodeBmp.recycle();
+        }
+        tileDecodeBmp = null;
     }
 }

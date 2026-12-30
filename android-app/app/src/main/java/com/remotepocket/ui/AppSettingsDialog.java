@@ -41,7 +41,7 @@ public class AppSettingsDialog extends Dialog {
     private MaterialButton btnQualityAuto, btnQuality540, btnQuality720, btnQuality1080;
     private MaterialButton btnSingleZoom10, btnSingleZoom15, btnSingleZoom20, btnSingleZoom25;
 
-    private SwitchMaterial switchFollowCursor, switchStartFullscreen, switchKeepScreenOn, switchShowPcCursor, switchAutoClipboardSync, switchShowShortcutsBar;
+    private SwitchMaterial switchFollowCursor, switchStartFullscreen, switchKeepScreenOn, switchShowPcCursor, switchProgressiveSharpness, switchShowPerfHud, switchAutoClipboardSync, switchShowShortcutsBar;
     private SwitchMaterial switchInvertScroll, switchHaptic;
     private SeekBar seekMouseSensitivity, seekScrollSensitivity;
     private TextView txtMouseSensitivityVal, txtScrollSensitivityVal;
@@ -117,6 +117,8 @@ public class AppSettingsDialog extends Dialog {
         switchStartFullscreen = findViewById(R.id.switchStartFullscreen);
         switchKeepScreenOn = findViewById(R.id.switchKeepScreenOn);
         switchShowPcCursor = findViewById(R.id.switchShowPcCursor);
+        switchProgressiveSharpness = findViewById(R.id.switchProgressiveSharpness);
+        switchShowPerfHud = findViewById(R.id.switchShowPerfHud);
         switchAutoClipboardSync = findViewById(R.id.switchAutoClipboardSync);
         switchShowShortcutsBar = findViewById(R.id.switchShowShortcutsBar);
         switchInvertScroll = findViewById(R.id.switchInvertScroll);
@@ -192,6 +194,8 @@ public class AppSettingsDialog extends Dialog {
         styleOptionButton(btnQuality1080, AppSettings.QUALITY_1080.equals(qualityMode), R.color.accent_indigo);
 
         switchShowPcCursor.setChecked(AppSettings.isShowPcCursor(ctx));
+        switchProgressiveSharpness.setChecked(AppSettings.isProgressiveSharpness(ctx));
+        switchShowPerfHud.setChecked(AppSettings.isShowPerfHud(ctx));
         switchAutoClipboardSync.setChecked(AppSettings.isAutoClipboardSync(ctx));
         switchShowShortcutsBar.setChecked(AppSettings.isShowShortcutsBar(ctx));
 
@@ -358,6 +362,16 @@ public class AppSettingsDialog extends Dialog {
         switchShowPcCursor.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (isBindingUi) return;
             AppSettings.setShowPcCursor(getContext(), isChecked);
+            notifyChanged();
+        });
+        switchProgressiveSharpness.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isBindingUi) return;
+            AppSettings.setProgressiveSharpness(getContext(), isChecked);
+            notifyChanged();
+        });
+        switchShowPerfHud.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isBindingUi) return;
+            AppSettings.setShowPerfHud(getContext(), isChecked);
             notifyChanged();
         });
         switchAutoClipboardSync.setOnCheckedChangeListener((buttonView, isChecked) -> {

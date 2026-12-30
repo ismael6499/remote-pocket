@@ -31,7 +31,11 @@ public class WebSocketManager {
         default void onClipboardContent(String text) {}
         default void onClipboardChanged(String preview, String text) {}
         default void onCursorShape(String shape) {}
+        default void onStreamStats(JsonObject statsJson) {}
+        default void onPong(long rttMs) {}
     }
+
+    private long lastPingSentMs = 0L;
 
     private final OkHttpClient client;
     private final Gson gson = new Gson();
@@ -135,6 +139,14 @@ public class WebSocketManager {
                             } else if ("cursor_shape".equals(type)) {
                                 String shape = json.has("shape") && !json.get("shape").isJsonNull() ? json.get("shape").getAsString() : "arrow";
                                 mainHandler.post(() -> listener.onCursorShape(shape));
+                            } else if ("stream_stats".equals(type)) {
+                                mainHandler.post(() -> listener.onStreamStats(json));
+                            } else if ("pong".equals(type)) {
+                                if (lastPingSentMs > 0L) {
+                                    long rtt = Math.max(0L, android.os.SystemClock.uptimeMillis() - lastPingSentMs);
+                                    lastPingSentMs = 0L;
+                                    mainHandler.post(() -> listener.onPong(rtt));
+                                }
                             }
                         }
                     } catch (Exception ignored) {}
@@ -260,6 +272,20 @@ public class WebSocketManager {
         JsonObject obj = new JsonObject();
         obj.addProperty("type", "set_screen_quality");
         obj.addProperty("mode", mode != null ? mode : "auto");
+        sendJson(obj);
+    }
+
+    public void sendProgressiveSharpness(boolean enabled) {
+        JsonObject obj = new JsonObject();
+        obj.addProperty("type", "set_progressive_sharpness");
+        obj.addProperty("enabled", enabled);
+        sendJson(obj);
+    }
+
+    public void sendPing() {
+        lastPingSentMs = android.os.SystemClock.uptimeMillis();
+        JsonObject obj = new JsonObject();
+        obj.addProperty("type", "ping");
         sendJson(obj);
     }
 
@@ -414,6 +440,7 @@ public class WebSocketManager {
     public void startScreenStream() {
         JsonObject obj = new JsonObject();
         obj.addProperty("type", "start_screen_stream");
+        obj.addProperty("supportsDelta", true);
         sendJson(obj);
     }
 

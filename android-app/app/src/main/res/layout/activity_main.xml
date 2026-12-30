@@ -361,6 +361,23 @@
             android:elevation="14dp"
             android:visibility="gone" />
 
+        <!-- Optional Live Performance HUD Overlay -->
+        <TextView
+            android:id="@+id/txtPerfHud"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start"
+            android:layout_margin="10dp"
+            android:background="@drawable/bg_scroll_slider"
+            android:elevation="13dp"
+            android:fontFamily="monospace"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:text="@string/perf_hud_waiting"
+            android:textColor="@color/accent_emerald"
+            android:textSize="9.5sp"
+            android:visibility="gone" />
+
         <!-- Auto-Sync PC Clipboard Banner -->
         <LinearLayout
             android:id="@+id/layoutClipboardBanner"

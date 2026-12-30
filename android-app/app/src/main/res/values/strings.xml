@@ -315,4 +315,12 @@
     <string name="settings_auto_clipboard_sync_desc">Show a quick copy chip when you copy text on the PC.</string>
     <string name="clipboard_banner_title">PC copied: %1$s</string>
     <string name="toast_pc_clipboard_copied">Copied to phone clipboard</string>
+
+    <!-- Progressive Sharpness & Performance HUD -->
+    <string name="settings_progressive_sharpness">Progressive Sharpness</string>
+    <string name="settings_progressive_sharpness_desc">Automatically sends a crisp 1080p frame when motion stops.</string>
+    <string name="settings_show_perf_hud">Show Performance HUD</string>
+    <string name="settings_show_perf_hud_desc">Display real-time FPS, bitrate, ping, delta stats, and capture latency.</string>
+    <string name="perf_hud_waiting">HUD waiting for stream…</string>
+    <string name="perf_hud_format">%1$d FPS · %2$d kbps · %3$dp q%4$d (%5$s)\n%6$s · %7$d+%8$dms · RTT %9$dms · Δ%10$d/F%11$d · drop %12$d</string>
 </resources>

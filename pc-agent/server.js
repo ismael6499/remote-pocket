@@ -205,6 +205,13 @@ let autoAdaptTimer = null;
 let lastCursorShape = 'arrow';
 let lastPhoneSentClipboard = '';
 let lastBroadcastClipboard = '';
+let progressiveSharpness = true;
+let windowFramesSent = 0;
+let windowDeltasSent = 0;
+let windowFullsSent = 0;
+let windowBytesSent = 0;
+let windowDrops = 0;
+let windowSharpSent = 0;
 const MAX_WS_BUFFER_BYTES = 192 * 1024;
 let cachedMonitorsInfo = { count: 1, active: 0, monitors: [{ index: 0, name: 'Display 1', w: 1920, h: 1080, primary: true }] };
 
@@ -401,17 +408,130 @@ function startScreenStreamer(fps = currentScreenFps) {
 
           rxBuf = totalLen === rxBuf.length ? Buffer.alloc(0) : rxBuf.subarray(totalLen);
 
+          windowFramesSent++;
+          windowFullsSent++;
+          windowBytesSent += payload.length;
+
           for (const client of screenSubscribers) {
             if (client.readyState === WebSocket.OPEN) {
               const buf = client.bufferedAmount || 0;
               if (buf > maxBufferedInWindow) maxBufferedInWindow = buf;
               if (buf > MAX_WS_BUFFER_BYTES) {
                 droppedFramesInWindow++;
+                windowDrops++;
                 continue;
               }
               client.send(payload, { binary: true });
             }
           }
+        // 'RPD1' dirty-rect delta JPEG packet: [4B magic][4B jpegLen][2B cx][2B cy][2B sw][2B sh][2B dx][2B dy][2B dw][2B dh][jpeg]
+        } else if (m0 === 0x52 && m1 === 0x50 && m2 === 0x44 && m3 === 0x31) {
+          if (rxBuf.length < 24) break;
+          const jpegLen = rxBuf.readUInt32LE(4);
+          if (jpegLen <= 0 || jpegLen > 20 * 1024 * 1024) {
+            rxBuf = rxBuf.subarray(4);
+            continue;
+          }
+          const totalLen = 24 + jpegLen;
+          if (rxBuf.length < totalLen) break;
+
+          const cx = rxBuf.readUInt16LE(8);
+          const cy = rxBuf.readUInt16LE(10);
+          const sw = rxBuf.readUInt16LE(12);
+          const sh = rxBuf.readUInt16LE(14);
+          const dx = rxBuf.readUInt16LE(16);
+          const dy = rxBuf.readUInt16LE(18);
+          const dw = rxBuf.readUInt16LE(20);
+          const dh = rxBuf.readUInt16LE(22);
+
+          // Build 20-byte 'RPKD' packet header + tile JPEG bytes
+          const payload = Buffer.allocUnsafe(20 + jpegLen);
+          payload[0] = 0x52; payload[1] = 0x50; payload[2] = 0x4B; payload[3] = 0x44; // 'RPKD'
+          payload.writeUInt16LE(cx, 4);
+          payload.writeUInt16LE(cy, 6);
+          payload.writeUInt16LE(sw, 8);
+          payload.writeUInt16LE(sh, 10);
+          payload.writeUInt16LE(dx, 12);
+          payload.writeUInt16LE(dy, 14);
+          payload.writeUInt16LE(dw, 16);
+          payload.writeUInt16LE(dh, 18);
+          rxBuf.copy(payload, 20, 24, totalLen);
+
+          rxBuf = totalLen === rxBuf.length ? Buffer.alloc(0) : rxBuf.subarray(totalLen);
+
+          windowFramesSent++;
+          windowDeltasSent++;
+          windowBytesSent += payload.length;
+
+          let anyLegacyNeedsForce = false;
+          for (const client of screenSubscribers) {
+            if (client.readyState === WebSocket.OPEN) {
+              if (!client.supportsDelta) {
+                anyLegacyNeedsForce = true;
+                continue;
+              }
+              const buf = client.bufferedAmount || 0;
+              if (buf > maxBufferedInWindow) maxBufferedInWindow = buf;
+              if (buf > MAX_WS_BUFFER_BYTES) {
+                droppedFramesInWindow++;
+                windowDrops++;
+                continue;
+              }
+              client.send(payload, { binary: true });
+            }
+          }
+          if (anyLegacyNeedsForce && screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
+            try { screenStreamProcess.stdin.write('force\n'); } catch (e) {}
+          }
+        // 'RPST' stream telemetry JSON packet: [4B magic][4B len][utf8]
+        } else if (m0 === 0x52 && m1 === 0x50 && m2 === 0x53 && m3 === 0x54) {
+          if (rxBuf.length < 8) break;
+          const len = rxBuf.readUInt32LE(4);
+          if (len > 4096) {
+            rxBuf = rxBuf.subarray(4);
+            continue;
+          }
+          const totalLen = 8 + len;
+          if (rxBuf.length < totalLen) break;
+          const statsStr = rxBuf.toString('utf8', 8, totalLen);
+          rxBuf = totalLen === rxBuf.length ? Buffer.alloc(0) : rxBuf.subarray(totalLen);
+          try {
+            const st = JSON.parse(statsStr);
+            if (st.sharp) windowSharpSent++;
+            let peakBufKB = 0;
+            for (const client of screenSubscribers) {
+              const kb = Math.round((client.bufferedAmount || 0) / 1024);
+              if (kb > peakBufKB) peakBufKB = kb;
+            }
+            const outPayload = JSON.stringify({
+              type: 'stream_stats',
+              fps: windowFramesSent,
+              kbps: Math.round((windowBytesSent * 8) / 1000),
+              dropped: windowDrops,
+              deltas: windowDeltasSent,
+              fulls: windowFullsSent,
+              sharp: windowSharpSent,
+              height: st.height || getEffectiveStreamParams().height,
+              quality: st.quality || getEffectiveStreamParams().quality,
+              qualityMode: screenQualityMode,
+              captureMs: st.captureMs || 0,
+              encodeMs: st.encodeMs || 0,
+              changedPct: st.changedPct || 0,
+              engine: st.engine || 'GDI-Delta',
+              bufferedKB: peakBufKB
+            });
+            windowFramesSent = 0;
+            windowDeltasSent = 0;
+            windowFullsSent = 0;
+            windowBytesSent = 0;
+            windowDrops = 0;
+            windowSharpSent = 0;
+            for (const client of screenSubscribers) {
+              if (client.readyState === WebSocket.OPEN) {
+                try { client.send(outPayload); } catch (e) {}
+              }
+            }
+          } catch (e) {}
         // 'RPCS' cursor shape packet: [4B magic][1B len][utf8]
         } else if (m0 === 0x52 && m1 === 0x50 && m2 === 0x43 && m3 === 0x53) {
           if (rxBuf.length < 5) break;
@@ -1308,7 +1428,14 @@ function handleWebSocketMessage(ws, data) {
     // Screen Stream control
     case 'start_screen_stream':
       ws.isSubscribedToScreen = true;
+      ws.supportsDelta = Boolean(data.supportsDelta);
       subscribeScreen(ws);
+      if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
+        try {
+          screenStreamProcess.stdin.write(`sharp ${progressiveSharpness ? 1 : 0}\n`);
+          screenStreamProcess.stdin.write('force\n');
+        } catch (e) {}
+      }
       ws.send(JSON.stringify({ type: 'screen_stream_started' }));
       break;
     case 'stop_screen_stream':
@@ -1346,6 +1473,16 @@ function handleWebSocketMessage(ws, data) {
       try {
         ws.send(JSON.stringify({ type: 'show_pc_cursor_updated', show: showPcCursor }));
       } catch (e) {}
+      break;
+
+    case 'set_progressive_sharpness':
+      progressiveSharpness = Boolean(data.enabled);
+      console.log(`[ScreenStream] Progressive sharpness: ${progressiveSharpness}`);
+      if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
+        try {
+          screenStreamProcess.stdin.write(`sharp ${progressiveSharpness ? 1 : 0}\n`);
+        } catch (e) {}
+      }
       break;
 
     case 'set_screen_quality':

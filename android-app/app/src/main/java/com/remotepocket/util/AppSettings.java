@@ -51,6 +51,8 @@ public final class AppSettings {
     public static final String KEY_KEEP_SCREEN_ON = "pref_keep_screen_on";
     public static final String KEY_SHOW_PC_CURSOR = "pref_show_pc_cursor";
     public static final String KEY_SCREEN_QUALITY_MODE = "pref_screen_quality_mode";
+    public static final String KEY_PROGRESSIVE_SHARPNESS = "pref_progressive_sharpness";
+    public static final String KEY_SHOW_PERF_HUD = "pref_show_perf_hud";
     public static final String KEY_AUTO_CLIPBOARD_SYNC = "pref_auto_clipboard_sync";
     public static final String KEY_SHOW_SHORTCUTS_BAR = "pref_show_shortcuts_bar";
     public static final String KEY_SHORTCUTS_BAR_COLLAPSED = "pref_shortcuts_bar_collapsed";
@@ -218,6 +220,22 @@ public final class AppSettings {
 
     public static void setScreenQualityMode(Context context, String mode) {
         prefs(context).edit().putString(KEY_SCREEN_QUALITY_MODE, mode).apply();
+    }
+
+    public static boolean isProgressiveSharpness(Context context) {
+        return prefs(context).getBoolean(KEY_PROGRESSIVE_SHARPNESS, true);
+    }
+
+    public static void setProgressiveSharpness(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_PROGRESSIVE_SHARPNESS, enabled).apply();
+    }
+
+    public static boolean isShowPerfHud(Context context) {
+        return prefs(context).getBoolean(KEY_SHOW_PERF_HUD, false);
+    }
+
+    public static void setShowPerfHud(Context context, boolean show) {
+        prefs(context).edit().putBoolean(KEY_SHOW_PERF_HUD, show).apply();
     }
 
     public static boolean isAutoClipboardSync(Context context) {
@@ -433,6 +451,8 @@ public final class AppSettings {
                 .putBoolean(KEY_KEEP_SCREEN_ON, false)
                 .putBoolean(KEY_SHOW_PC_CURSOR, false)
                 .putString(KEY_SCREEN_QUALITY_MODE, QUALITY_AUTO)
+                .putBoolean(KEY_PROGRESSIVE_SHARPNESS, true)
+                .putBoolean(KEY_SHOW_PERF_HUD, false)
                 .putBoolean(KEY_AUTO_CLIPBOARD_SYNC, true)
                 .putBoolean(KEY_SHOW_SHORTCUTS_BAR, true)
                 .putBoolean(KEY_SHORTCUTS_BAR_COLLAPSED, true)

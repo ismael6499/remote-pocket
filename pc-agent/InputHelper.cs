@@ -188,8 +188,16 @@ namespace InputHelper {
         private static Bitmap cachedDestBmp = null;
         private static int cachedDestW = 0, cachedDestH = 0;
         private static MemoryStream cachedJpegStream = new MemoryStream(256 * 1024);
-        private static ulong lastFrameHash = 0;
+        private static byte[] currFrameBytes = null;
+        private static byte[] prevFrameBytes = null;
+        private static int prevFrameW = 0, prevFrameH = 0, prevFrameStride = 0;
+        private static long lastFullFrameMs = 0;
         private static long lastFrameSentMs = 0;
+        private static long lastMotionMs = 0;
+        private static long lastStatsEmitMs = 0;
+        private static bool needsSharpRefine = false;
+        private static volatile bool progressiveSharpnessEnabled = true;
+        private static volatile bool allowDeltaFrames = true;
         private static int lastHashW = 0, lastHashH = 0, lastHashQuality = 0;
         private static volatile bool forceNextFrame = true;
         private static volatile bool showCursorInFrame = false;
@@ -697,6 +705,12 @@ namespace InputHelper {
             frameHeader[2] = (byte)'B';
             frameHeader[3] = (byte)'1';
 
+            byte[] deltaHeader = new byte[24];
+            deltaHeader[0] = (byte)'R';
+            deltaHeader[1] = (byte)'P';
+            deltaHeader[2] = (byte)'D';
+            deltaHeader[3] = (byte)'1';
+
             uint lastClipSeq = 0;
             try { lastClipSeq = GetClipboardSequenceNumber(); } catch { }
             long lastClipCheckMs = Environment.TickCount;
@@ -743,6 +757,17 @@ namespace InputHelper {
                                 SetSelectedMonitor(newMon);
                                 forceNextFrame = true;
                             }
+                        } else if (line.StartsWith("sharp ", StringComparison.OrdinalIgnoreCase)) {
+                            int sharpFlag;
+                            if (int.TryParse(line.Substring(6).Trim(), out sharpFlag)) {
+                                progressiveSharpnessEnabled = (sharpFlag != 0);
+                            }
+                        } else if (line.StartsWith("delta ", StringComparison.OrdinalIgnoreCase)) {
+                            int deltaFlag;
+                            if (int.TryParse(line.Substring(6).Trim(), out deltaFlag)) {
+                                allowDeltaFrames = (deltaFlag != 0);
+                                forceNextFrame = true;
+                            }
                         } else if (line.Equals("force", StringComparison.OrdinalIgnoreCase)) {
                             forceNextFrame = true;
                         }
@@ -785,9 +810,15 @@ namespace InputHelper {
 
                     int cx, cy, sw, sh;
                     string shape;
-                    int jpegLen;
-                    bool skipped;
-                    byte[] jpegBuf = CaptureScreenJpegPooled(streamQuality, streamTargetHeight, out cx, out cy, out sw, out sh, out shape, out jpegLen, out skipped);
+                    int jpegLen, dstX, dstY, dstW, dstH;
+                    int capMs, encMs, changedPct;
+                    bool skipped, isDelta, isSharp;
+                    byte[] jpegBuf = CaptureScreenDeltaOrFull(
+                        streamQuality, streamTargetHeight,
+                        out cx, out cy, out sw, out sh, out shape, out jpegLen,
+                        out skipped, out isDelta, out isSharp,
+                        out dstX, out dstY, out dstW, out dstH,
+                        out capMs, out encMs, out changedPct);
 
                     if (!string.IsNullOrEmpty(shape) && shape != lastEmittedCursorShape) {
                         lastEmittedCursorShape = shape;
@@ -807,14 +838,55 @@ namespace InputHelper {
                     }
 
                     if (!skipped && jpegBuf != null && jpegLen > 0) {
-                        WriteInt32LE(frameHeader, 4, jpegLen);
-                        WriteUInt16LE(frameHeader, 8, cx);
-                        WriteUInt16LE(frameHeader, 10, cy);
-                        WriteUInt16LE(frameHeader, 12, sw);
-                        WriteUInt16LE(frameHeader, 14, sh);
+                        if (isDelta) {
+                            WriteInt32LE(deltaHeader, 4, jpegLen);
+                            WriteUInt16LE(deltaHeader, 8, cx);
+                            WriteUInt16LE(deltaHeader, 10, cy);
+                            WriteUInt16LE(deltaHeader, 12, sw);
+                            WriteUInt16LE(deltaHeader, 14, sh);
+                            WriteUInt16LE(deltaHeader, 16, dstX);
+                            WriteUInt16LE(deltaHeader, 18, dstY);
+                            WriteUInt16LE(deltaHeader, 20, dstW);
+                            WriteUInt16LE(deltaHeader, 22, dstH);
+                            lock (stdoutBinLock) {
+                                rawOut.Write(deltaHeader, 0, deltaHeader.Length);
+                                rawOut.Write(jpegBuf, 0, jpegLen);
+                                rawOut.Flush();
+                            }
+                        } else {
+                            WriteInt32LE(frameHeader, 4, jpegLen);
+                            WriteUInt16LE(frameHeader, 8, cx);
+                            WriteUInt16LE(frameHeader, 10, cy);
+                            WriteUInt16LE(frameHeader, 12, sw);
+                            WriteUInt16LE(frameHeader, 14, sh);
+                            lock (stdoutBinLock) {
+                                rawOut.Write(frameHeader, 0, frameHeader.Length);
+                                rawOut.Write(jpegBuf, 0, jpegLen);
+                                rawOut.Flush();
+                            }
+                        }
+                    }
+
+                    // Emit lightweight telemetry once per second
+                    long statsNow = Environment.TickCount;
+                    if (statsNow - lastStatsEmitMs >= 1000) {
+                        lastStatsEmitMs = statsNow;
+                        string statsJson = "{\"engine\":\"GDI-Delta\",\"captureMs\":" + capMs
+                            + ",\"encodeMs\":" + encMs
+                            + ",\"height\":" + (isSharp ? Math.Max(streamTargetHeight, 1080) : streamTargetHeight)
+                            + ",\"quality\":" + (isSharp ? Math.Max(streamQuality, 88) : streamQuality)
+                            + ",\"changedPct\":" + changedPct
+                            + ",\"sharp\":" + (isSharp ? "true" : "false") + "}";
+                        byte[] statsBytes = Encoding.UTF8.GetBytes(statsJson);
+                        byte[] statsHdr = new byte[8];
+                        statsHdr[0] = (byte)'R';
+                        statsHdr[1] = (byte)'P';
+                        statsHdr[2] = (byte)'S';
+                        statsHdr[3] = (byte)'T';
+                        WriteInt32LE(statsHdr, 4, statsBytes.Length);
                         lock (stdoutBinLock) {
-                            rawOut.Write(frameHeader, 0, frameHeader.Length);
-                            rawOut.Write(jpegBuf, 0, jpegLen);
+                            rawOut.Write(statsHdr, 0, statsHdr.Length);
+                            rawOut.Write(statsBytes, 0, statsBytes.Length);
                             rawOut.Flush();
                         }
                     }
@@ -1949,73 +2021,139 @@ namespace InputHelper {
             return cachedEncParams;
         }
 
-        private static ulong ComputeFastFrameHash(Bitmap bmp) {
+        private static bool ComputeDirtyRect(Bitmap bmp, out int dstX, out int dstY, out int dstW, out int dstH, out bool anyChange, out bool resetPrev) {
             int w = bmp.Width;
             int h = bmp.Height;
+            dstX = 0; dstY = 0; dstW = w; dstH = h;
+            anyChange = true;
+            resetPrev = false;
+
             Rectangle rect = new Rectangle(0, 0, w, h);
             BitmapData data = bmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
             try {
                 int stride = data.Stride;
-                IntPtr scan0 = data.Scan0;
-                ulong hash = 14695981039346656037UL;
-                int rowStep = Math.Max(1, h / 24);
-                int colStep = Math.Max(3, (w / 32) * 3);
-                byte[] rowBuf = new byte[stride];
-                for (int y = 0; y < h; y += rowStep) {
-                    Marshal.Copy(IntPtr.Add(scan0, y * stride), rowBuf, 0, stride);
-                    for (int x = 0; x < w * 3; x += colStep) {
-                        hash ^= rowBuf[x];
-                        hash *= 1099511628211UL;
-                        hash ^= rowBuf[x + 1];
-                        hash *= 1099511628211UL;
-                        hash ^= rowBuf[x + 2];
-                        hash *= 1099511628211UL;
+                int totalBytes = stride * h;
+                if (currFrameBytes == null || currFrameBytes.Length != totalBytes) {
+                    currFrameBytes = new byte[totalBytes];
+                }
+                Marshal.Copy(data.Scan0, currFrameBytes, 0, totalBytes);
+
+                if (prevFrameBytes == null || prevFrameBytes.Length != totalBytes || prevFrameW != w || prevFrameH != h || prevFrameStride != stride) {
+                    if (prevFrameBytes == null || prevFrameBytes.Length != totalBytes) {
+                        prevFrameBytes = new byte[totalBytes];
+                    }
+                    Buffer.BlockCopy(currFrameBytes, 0, prevFrameBytes, 0, totalBytes);
+                    prevFrameW = w; prevFrameH = h; prevFrameStride = stride;
+                    resetPrev = true;
+                    return false;
+                }
+
+                int rowBytes = w * 3;
+                int minX = w, minY = h, maxX = -1, maxY = -1;
+                // Sample every 2nd row for ultra-fast scan (<0.5ms on 720p) while still catching small edits
+                for (int y = 0; y < h; y += 2) {
+                    int rowOff = y * stride;
+                    int xByte = 0;
+                    int rowMinX = -1;
+                    int rowMaxX = -1;
+                    // Coarse 12-byte (4-pixel) stride scan
+                    int limit = rowBytes - 12;
+                    for (; xByte <= limit; xByte += 12) {
+                        int idx = rowOff + xByte;
+                        if (currFrameBytes[idx] != prevFrameBytes[idx]
+                            || currFrameBytes[idx + 4] != prevFrameBytes[idx + 4]
+                            || currFrameBytes[idx + 8] != prevFrameBytes[idx + 8]
+                            || currFrameBytes[idx + 1] != prevFrameBytes[idx + 1]
+                            || currFrameBytes[idx + 5] != prevFrameBytes[idx + 5]
+                            || currFrameBytes[idx + 9] != prevFrameBytes[idx + 9]) {
+                            int px = xByte / 3;
+                            if (rowMinX == -1) rowMinX = px;
+                            rowMaxX = px + 4;
+                        }
+                    }
+                    if (rowMinX != -1) {
+                        if (y < minY) minY = y;
+                        if (y + 1 > maxY) maxY = y + 1;
+                        if (rowMinX < minX) minX = rowMinX;
+                        if (rowMaxX > maxX) maxX = rowMaxX;
                     }
                 }
-                return hash;
+
+                // Swap curr <-> prev buffers (zero allocations!)
+                byte[] tmp = prevFrameBytes;
+                prevFrameBytes = currFrameBytes;
+                currFrameBytes = tmp;
+
+                if (maxX < 0 || maxY < 0) {
+                    anyChange = false;
+                    return true;
+                }
+
+                // Pad by 8px and align to 8px JPEG MCU boundaries for zero seams
+                minX = Math.Max(0, ((minX - 8) / 8) * 8);
+                minY = Math.Max(0, ((minY - 8) / 8) * 8);
+                maxX = Math.Min(w, ((maxX + 15) / 8) * 8);
+                maxY = Math.Min(h, ((maxY + 15) / 8) * 8);
+
+                dstX = minX;
+                dstY = minY;
+                dstW = Math.Max(8, maxX - minX);
+                dstH = Math.Max(8, maxY - minY);
+                if (dstX + dstW > w) dstW = w - dstX;
+                if (dstY + dstH > h) dstH = h - dstY;
+                return true;
             } finally {
                 bmp.UnlockBits(data);
             }
         }
 
-        // Pooled binary-stream capture: reuses Bitmaps/MemoryStream/EncoderParameters and skips static frames
-        public static byte[] CaptureScreenJpegPooled(int quality, int targetHeight, out int curX, out int curY, out int scrW, out int scrH, out string cursorShape, out int jpegLen, out bool skipped) {
+        // Dirty-Rect + Progressive Sharpness binary capture engine
+        public static byte[] CaptureScreenDeltaOrFull(
+            int quality, int targetHeight,
+            out int curX, out int curY, out int scrW, out int scrH, out string cursorShape, out int jpegLen,
+            out bool skipped, out bool isDelta, out bool isSharp,
+            out int dstX, out int dstY, out int dstW, out int dstH,
+            out int captureMs, out int encodeMs, out int changedPct) {
+
             EnsureDesktopAccess();
             cursorShape = "arrow";
-            jpegLen = 0;
-            skipped = false;
+            jpegLen = 0; skipped = false; isDelta = false; isSharp = false;
+            dstX = 0; dstY = 0; dstW = 0; dstH = 0;
+            captureMs = 0; encodeMs = 0; changedPct = 0;
 
+            long t0 = Environment.TickCount;
             int monX, monY, srcW, srcH;
             GetSelectedMonitorBounds(out monX, out monY, out srcW, out srcH);
             if (srcW <= 0 || srcH <= 0) {
                 srcW = GetSystemMetrics(0);
                 srcH = GetSystemMetrics(1);
-                monX = 0;
-                monY = 0;
+                monX = 0; monY = 0;
             }
             if (srcW <= 0) srcW = 1920;
             if (srcH <= 0) srcH = 1080;
-            scrW = srcW;
-            scrH = srcH;
+            scrW = srcW; scrH = srcH;
 
             POINT pt;
             if (GetCursorPos(out pt)) {
                 if (pt.X >= monX && pt.X < monX + srcW && pt.Y >= monY && pt.Y < monY + srcH) {
-                    curX = pt.X - monX;
-                    curY = pt.Y - monY;
+                    curX = pt.X - monX; curY = pt.Y - monY;
                 } else {
-                    curX = -1;
-                    curY = -1;
+                    curX = -1; curY = -1;
                 }
             } else {
-                curX = srcW / 2;
-                curY = srcH / 2;
+                curX = srcW / 2; curY = srcH / 2;
             }
 
-            int destH = targetHeight > 0 ? targetHeight : srcH;
+            long nowMs = Environment.TickCount;
+            bool doSharp = progressiveSharpnessEnabled && needsSharpRefine && (nowMs - lastMotionMs) >= 180;
+            int effTargetH = doSharp ? Math.Max(targetHeight, Math.Min(srcH, 1080)) : targetHeight;
+            int effQuality = doSharp ? Math.Max(quality, 88) : quality;
+
+            int destH = effTargetH > 0 ? effTargetH : srcH;
             if (destH > srcH) destH = srcH;
             int destW = (int)Math.Round((double)srcW * destH / srcH);
             if (destW % 2 != 0) destW++;
+            dstW = destW; dstH = destH;
 
             try {
                 IntPtr hSrcDC = GetDC(IntPtr.Zero);
@@ -2030,8 +2168,7 @@ namespace InputHelper {
                     if (cachedSrcBmp == null || cachedSrcW != srcW || cachedSrcH != srcH) {
                         if (cachedSrcBmp != null) { try { cachedSrcBmp.Dispose(); } catch { } }
                         cachedSrcBmp = new Bitmap(srcW, srcH, PixelFormat.Format24bppRgb);
-                        cachedSrcW = srcW;
-                        cachedSrcH = srcH;
+                        cachedSrcW = srcW; cachedSrcH = srcH;
                         forceNextFrame = true;
                     }
 
@@ -2063,47 +2200,75 @@ namespace InputHelper {
                         }
                     }
 
-                    // Fast static-frame skip (keeps 1.2s keepalive so client stays fresh)
-                    long nowMs = Environment.TickCount;
-                    ulong frameHash = ComputeFastFrameHash(cachedSrcBmp);
-                    if (!forceNextFrame
-                        && frameHash == lastFrameHash
-                        && destW == lastHashW
-                        && destH == lastHashH
-                        && quality == lastHashQuality
-                        && (nowMs - lastFrameSentMs) < 1200) {
-                        skipped = true;
-                        return null;
-                    }
-                    lastFrameHash = frameHash;
-                    lastFrameSentMs = nowMs;
-                    lastHashW = destW;
-                    lastHashH = destH;
-                    lastHashQuality = quality;
-                    forceNextFrame = false;
-
-                    ImageCodecInfo jpgEncoder = GetEncoder(ImageFormat.Jpeg);
-                    EncoderParameters encParams = GetEncoderParams(quality);
-                    cachedJpegStream.SetLength(0);
-
+                    Bitmap frameBmp;
                     if (destW == srcW && destH == srcH) {
-                        cachedSrcBmp.Save(cachedJpegStream, jpgEncoder, encParams);
+                        frameBmp = cachedSrcBmp;
                     } else {
                         if (cachedDestBmp == null || cachedDestW != destW || cachedDestH != destH) {
                             if (cachedDestBmp != null) { try { cachedDestBmp.Dispose(); } catch { } }
                             cachedDestBmp = new Bitmap(destW, destH, PixelFormat.Format24bppRgb);
-                            cachedDestW = destW;
-                            cachedDestH = destH;
+                            cachedDestW = destW; cachedDestH = destH;
                         }
                         using (Graphics gDest = Graphics.FromImage(cachedDestBmp)) {
-                            gDest.InterpolationMode = InterpolationMode.Bilinear;
+                            gDest.InterpolationMode = doSharp ? InterpolationMode.HighQualityBilinear : InterpolationMode.Bilinear;
                             gDest.PixelOffsetMode = PixelOffsetMode.HighSpeed;
                             gDest.CompositingQuality = CompositingQuality.HighSpeed;
                             gDest.SmoothingMode = SmoothingMode.HighSpeed;
                             gDest.DrawImage(cachedSrcBmp, 0, 0, destW, destH);
                         }
-                        cachedDestBmp.Save(cachedJpegStream, jpgEncoder, encParams);
+                        frameBmp = cachedDestBmp;
                     }
+
+                    captureMs = (int)Math.Max(0, Environment.TickCount - t0);
+
+                    bool anyChange, resetPrev;
+                    int dirtyX, dirtyY, dirtyW, dirtyH;
+                    bool hadPrev = ComputeDirtyRect(frameBmp, out dirtyX, out dirtyY, out dirtyW, out dirtyH, out anyChange, out resetPrev);
+
+                    long tEnc = Environment.TickCount;
+                    double areaRatio = (destW > 0 && destH > 0) ? ((double)dirtyW * dirtyH) / ((double)destW * destH) : 1.0;
+                    changedPct = anyChange ? (int)Math.Min(100, Math.Round(areaRatio * 100.0)) : 0;
+
+                    bool dimsOrQChanged = (destW != lastHashW || destH != lastHashH || quality != lastHashQuality);
+                    bool needFullKeyframe = forceNextFrame || !hadPrev || resetPrev || dimsOrQChanged || doSharp || (nowMs - lastFullFrameMs) >= 3000;
+
+                    if (!anyChange && !needFullKeyframe && (nowMs - lastFrameSentMs) < 1200) {
+                        skipped = true;
+                        return null;
+                    }
+
+                    ImageCodecInfo jpgEncoder = GetEncoder(ImageFormat.Jpeg);
+                    EncoderParameters encParams = GetEncoderParams(effQuality);
+                    cachedJpegStream.SetLength(0);
+
+                    if (allowDeltaFrames && anyChange && !needFullKeyframe && areaRatio <= 0.45) {
+                        isDelta = true;
+                        dstX = dirtyX; dstY = dirtyY; dstW = dirtyW; dstH = dirtyH;
+                        using (Bitmap tile = frameBmp.Clone(new Rectangle(dirtyX, dirtyY, dirtyW, dirtyH), PixelFormat.Format24bppRgb)) {
+                            tile.Save(cachedJpegStream, jpgEncoder, encParams);
+                        }
+                        if (changedPct >= 10 && quality < 86) {
+                            needsSharpRefine = true;
+                            lastMotionMs = nowMs;
+                        }
+                    } else {
+                        isDelta = false;
+                        isSharp = doSharp;
+                        dstX = 0; dstY = 0; dstW = destW; dstH = destH;
+                        frameBmp.Save(cachedJpegStream, jpgEncoder, encParams);
+                        lastFullFrameMs = nowMs;
+                        if (doSharp) {
+                            needsSharpRefine = false;
+                        } else if (changedPct >= 10 && (quality < 86 || destH < Math.Min(srcH, 1080))) {
+                            needsSharpRefine = true;
+                            lastMotionMs = nowMs;
+                        }
+                    }
+
+                    encodeMs = (int)Math.Max(0, Environment.TickCount - tEnc);
+                    lastFrameSentMs = nowMs;
+                    lastHashW = destW; lastHashH = destH; lastHashQuality = quality;
+                    forceNextFrame = false;
 
                     jpegLen = (int)cachedJpegStream.Length;
                     return cachedJpegStream.GetBuffer();
