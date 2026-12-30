@@ -483,6 +483,57 @@ function startScreenStreamer(fps = currentScreenFps) {
           if (anyLegacyNeedsForce && screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
             try { screenStreamProcess.stdin.write('force\n'); } catch (e) {}
           }
+        // 'RPV1' viewport ROI JPEG packet: [4B magic][4B jpegLen][2B cx][2B cy][2B sw][2B sh][2B roiX][2B roiY][2B roiW][2B roiH][jpeg]
+        } else if (m0 === 0x52 && m1 === 0x50 && m2 === 0x56 && m3 === 0x31) {
+          if (rxBuf.length < 24) break;
+          const jpegLen = rxBuf.readUInt32LE(4);
+          if (jpegLen <= 0 || jpegLen > 20 * 1024 * 1024) {
+            rxBuf = rxBuf.subarray(4);
+            continue;
+          }
+          const totalLen = 24 + jpegLen;
+          if (rxBuf.length < totalLen) break;
+
+          const cx = rxBuf.readUInt16LE(8);
+          const cy = rxBuf.readUInt16LE(10);
+          const sw = rxBuf.readUInt16LE(12);
+          const sh = rxBuf.readUInt16LE(14);
+          const rx = rxBuf.readUInt16LE(16);
+          const ry = rxBuf.readUInt16LE(18);
+          const rw = rxBuf.readUInt16LE(20);
+          const rh = rxBuf.readUInt16LE(22);
+
+          // Build 20-byte 'RPKV' packet header + native ROI JPEG bytes
+          const payload = Buffer.allocUnsafe(20 + jpegLen);
+          payload[0] = 0x52; payload[1] = 0x50; payload[2] = 0x4B; payload[3] = 0x56; // 'RPKV'
+          payload.writeUInt16LE(cx, 4);
+          payload.writeUInt16LE(cy, 6);
+          payload.writeUInt16LE(sw, 8);
+          payload.writeUInt16LE(sh, 10);
+          payload.writeUInt16LE(rx, 12);
+          payload.writeUInt16LE(ry, 14);
+          payload.writeUInt16LE(rw, 16);
+          payload.writeUInt16LE(rh, 18);
+          rxBuf.copy(payload, 20, 24, totalLen);
+
+          rxBuf = totalLen === rxBuf.length ? Buffer.alloc(0) : rxBuf.subarray(totalLen);
+
+          windowFramesSent++;
+          windowDeltasSent++;
+          windowBytesSent += payload.length;
+
+          for (const client of screenSubscribers) {
+            if (client.readyState === WebSocket.OPEN && client.supportsDelta) {
+              const buf = client.bufferedAmount || 0;
+              if (buf > maxBufferedInWindow) maxBufferedInWindow = buf;
+              if (buf > MAX_WS_BUFFER_BYTES) {
+                droppedFramesInWindow++;
+                windowDrops++;
+                continue;
+              }
+              client.send(payload, { binary: true });
+            }
+          }
         // 'RPST' stream telemetry JSON packet: [4B magic][4B len][utf8]
         } else if (m0 === 0x52 && m1 === 0x50 && m2 === 0x53 && m3 === 0x54) {
           if (rxBuf.length < 8) break;
@@ -1481,6 +1532,22 @@ function handleWebSocketMessage(ws, data) {
       if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
         try {
           screenStreamProcess.stdin.write(`sharp ${progressiveSharpness ? 1 : 0}\n`);
+        } catch (e) {}
+      }
+      break;
+
+    case 'set_viewport':
+      if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
+        try {
+          if (data.enabled && typeof data.w === 'number' && typeof data.h === 'number') {
+            const rx = Math.max(0, Math.round(data.x || 0));
+            const ry = Math.max(0, Math.round(data.y || 0));
+            const rw = Math.max(64, Math.round(data.w));
+            const rh = Math.max(64, Math.round(data.h));
+            screenStreamProcess.stdin.write(`roi ${rx} ${ry} ${rw} ${rh}\n`);
+          } else {
+            screenStreamProcess.stdin.write('roi off\n');
+          }
         } catch (e) {}
       }
       break;

@@ -319,6 +319,8 @@
     <!-- Progressive Sharpness & Performance HUD -->
     <string name="settings_progressive_sharpness">Nitidez Progresiva</string>
     <string name="settings_progressive_sharpness_desc">Manda automáticamente un frame nítido 1080p al frenar el movimiento.</string>
+    <string name="settings_smart_viewport">Viewport Inteligente (ROI)</string>
+    <string name="settings_smart_viewport_desc">Con zoom activo, captura solo el recorte visible en 1:1 nativo para mucho más FPS y menos consumo.</string>
     <string name="settings_show_perf_hud">Mostrar HUD de Rendimiento</string>
     <string name="settings_show_perf_hud_desc">Muestra FPS reales, bitrate, ping, deltas y latencia de captura.</string>
     <string name="perf_hud_waiting">HUD esperando stream…</string>

@@ -52,6 +52,7 @@ public final class AppSettings {
     public static final String KEY_SHOW_PC_CURSOR = "pref_show_pc_cursor";
     public static final String KEY_SCREEN_QUALITY_MODE = "pref_screen_quality_mode";
     public static final String KEY_PROGRESSIVE_SHARPNESS = "pref_progressive_sharpness";
+    public static final String KEY_SMART_VIEWPORT = "pref_smart_viewport";
     public static final String KEY_SHOW_PERF_HUD = "pref_show_perf_hud";
     public static final String KEY_AUTO_CLIPBOARD_SYNC = "pref_auto_clipboard_sync";
     public static final String KEY_SHOW_SHORTCUTS_BAR = "pref_show_shortcuts_bar";
@@ -228,6 +229,14 @@ public final class AppSettings {
 
     public static void setProgressiveSharpness(Context context, boolean enabled) {
         prefs(context).edit().putBoolean(KEY_PROGRESSIVE_SHARPNESS, enabled).apply();
+    }
+
+    public static boolean isSmartViewport(Context context) {
+        return prefs(context).getBoolean(KEY_SMART_VIEWPORT, true);
+    }
+
+    public static void setSmartViewport(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_SMART_VIEWPORT, enabled).apply();
     }
 
     public static boolean isShowPerfHud(Context context) {
@@ -452,6 +461,7 @@ public final class AppSettings {
                 .putBoolean(KEY_SHOW_PC_CURSOR, false)
                 .putString(KEY_SCREEN_QUALITY_MODE, QUALITY_AUTO)
                 .putBoolean(KEY_PROGRESSIVE_SHARPNESS, true)
+                .putBoolean(KEY_SMART_VIEWPORT, true)
                 .putBoolean(KEY_SHOW_PERF_HUD, false)
                 .putBoolean(KEY_AUTO_CLIPBOARD_SYNC, true)
                 .putBoolean(KEY_SHOW_SHORTCUTS_BAR, true)

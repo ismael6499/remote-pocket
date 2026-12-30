@@ -368,6 +368,8 @@ public class MainActivity extends AppCompatActivity {
     private final BitmapFactory.Options boundsOptions = new BitmapFactory.Options();
     private final BitmapFactory.Options fullDecodeOptions = new BitmapFactory.Options();
     private final BitmapFactory.Options tileDecodeOptions = new BitmapFactory.Options();
+    private final android.graphics.Rect roiSrcRect = new android.graphics.Rect();
+    private final android.graphics.Rect roiDstRect = new android.graphics.Rect();
 
     private void drainAndDecodeFrames() {
         try {
@@ -382,6 +384,60 @@ public class MainActivity extends AppCompatActivity {
             byte[] packet;
             while ((packet = latestFrameRef.getAndSet(null)) != null) {
                 if (!isScreenMode) break;
+                if (packet.length > 20 && packet[0] == 'R' && packet[1] == 'P' && packet[2] == 'K' && packet[3] == 'V') {
+                    final int curX = (packet[4] & 0xFF) | ((packet[5] & 0xFF) << 8);
+                    final int curY = (packet[6] & 0xFF) | ((packet[7] & 0xFF) << 8);
+                    final int scrW = (packet[8] & 0xFF) | ((packet[9] & 0xFF) << 8);
+                    final int scrH = (packet[10] & 0xFF) | ((packet[11] & 0xFF) << 8);
+                    final int roiX = (packet[12] & 0xFF) | ((packet[13] & 0xFF) << 8);
+                    final int roiY = (packet[14] & 0xFF) | ((packet[15] & 0xFF) << 8);
+                    final int roiW = (packet[16] & 0xFF) | ((packet[17] & 0xFF) << 8);
+                    final int roiH = (packet[18] & 0xFF) | ((packet[19] & 0xFF) << 8);
+                    if (screenCanvasBmp == null || screenCanvasBmp.isRecycled() || screenCanvas == null || scrW <= 0 || scrH <= 0) {
+                        continue;
+                    }
+                    boundsOptions.outWidth = 0;
+                    boundsOptions.outHeight = 0;
+                    BitmapFactory.decodeByteArray(packet, 20, packet.length - 20, boundsOptions);
+                    boolean tileMatches = (tileDecodeBmp != null && !tileDecodeBmp.isRecycled()
+                            && boundsOptions.outWidth == tileDecodeBmp.getWidth()
+                            && boundsOptions.outHeight == tileDecodeBmp.getHeight());
+                    tileDecodeOptions.inBitmap = tileMatches ? tileDecodeBmp : null;
+                    Bitmap tile = null;
+                    try {
+                        tile = BitmapFactory.decodeByteArray(packet, 20, packet.length - 20, tileDecodeOptions);
+                    } catch (IllegalArgumentException mismatch) {
+                        tileDecodeOptions.inBitmap = null;
+                        tile = BitmapFactory.decodeByteArray(packet, 20, packet.length - 20, tileDecodeOptions);
+                    }
+                    if (tile != null) {
+                        tileDecodeBmp = tile;
+                        final Bitmap finalTile = tile;
+                        runOnUiThread(() -> {
+                            synchronized (canvasLock) {
+                                if (screenCanvas != null && screenCanvasBmp != null && !screenCanvasBmp.isRecycled() && !finalTile.isRecycled()) {
+                                    float sx = screenCanvasBmp.getWidth() / (float) scrW;
+                                    float sy = screenCanvasBmp.getHeight() / (float) scrH;
+                                    roiSrcRect.set(0, 0, finalTile.getWidth(), finalTile.getHeight());
+                                    roiDstRect.set(
+                                            Math.round(roiX * sx),
+                                            Math.round(roiY * sy),
+                                            Math.round((roiX + roiW) * sx),
+                                            Math.round((roiY + roiH) * sy));
+                                    screenCanvas.drawBitmap(finalTile, roiSrcRect, roiDstRect, null);
+                                    if (imgScreenPreview != null) {
+                                        imgScreenPreview.invalidate();
+                                    }
+                                }
+                            }
+                            if (touchpadView != null) {
+                                touchpadView.updateServerCursorPosition(curX, curY, scrW, scrH);
+                            }
+                        });
+                    }
+                    continue;
+                }
+
                 if (packet.length > 20 && packet[0] == 'R' && packet[1] == 'P' && packet[2] == 'K' && packet[3] == 'D') {
                     final int curX = (packet[4] & 0xFF) | ((packet[5] & 0xFF) << 8);
                     final int curY = (packet[6] & 0xFF) | ((packet[7] & 0xFF) << 8);
@@ -509,6 +565,11 @@ public class MainActivity extends AppCompatActivity {
         }
         touchpadView.setZoomTarget(imgScreenPreview);
         touchpadView.setOnZoomChangeListener(this::updateScreenControlsUi);
+        touchpadView.setOnViewportChangeListener((enabled, x, y, w, h) -> {
+            if (webSocketManager != null && webSocketManager.isConnected()) {
+                webSocketManager.sendViewport(enabled, x, y, w, h);
+            }
+        });
         udpDiscovery = new UdpDiscovery(this);
         updateManager = new UpdateManager(this);
 
@@ -522,6 +583,9 @@ public class MainActivity extends AppCompatActivity {
                 webSocketManager.sendShowPcCursor(AppSettings.isShowPcCursor(MainActivity.this));
                 webSocketManager.sendScreenQuality(AppSettings.getScreenQualityMode(MainActivity.this));
                 webSocketManager.sendProgressiveSharpness(AppSettings.isProgressiveSharpness(MainActivity.this));
+                if (touchpadView != null) {
+                    touchpadView.setSmartViewportEnabled(AppSettings.isSmartViewport(MainActivity.this));
+                }
                 if (AppSettings.isShowPerfHud(MainActivity.this)) {
                     handler.removeCallbacks(hudPingRunnable);
                     handler.post(hudPingRunnable);
@@ -550,14 +614,14 @@ public class MainActivity extends AppCompatActivity {
             public void onScreenFrame(byte[] packet) {
                 if (isScreenMode && packet != null && packet.length > 0) {
                     byte[] prev = latestFrameRef.get();
-                    boolean isDelta = packet.length > 20 && packet[0] == 'R' && packet[1] == 'P' && packet[2] == 'K' && packet[3] == 'D';
+                    boolean isDeltaOrRoi = packet.length > 20 && packet[0] == 'R' && packet[1] == 'P' && packet[2] == 'K' && (packet[3] == 'D' || packet[3] == 'V');
                     boolean prevIsFull = prev != null && prev.length > 12 && prev[0] == 'R' && prev[1] == 'P' && prev[2] == 'K' && prev[3] == 'T';
-                    if (isDelta && prevIsFull) {
+                    if (isDeltaOrRoi && prevIsFull) {
                         return;
                     }
                     localHudFrames.incrementAndGet();
                     localHudBytes.addAndGet(packet.length);
-                    if (isDelta) localHudDeltas.incrementAndGet();
+                    if (isDeltaOrRoi) localHudDeltas.incrementAndGet();
                     else localHudFulls.incrementAndGet();
                     latestFrameRef.set(packet);
                     if (isDecodingFrame.compareAndSet(false, true)) {
@@ -1864,6 +1928,7 @@ public class MainActivity extends AppCompatActivity {
             touchpadView.setHapticEnabled(AppSettings.isHapticEnabled(this));
             touchpadView.setDefaultSingleZoom(AppSettings.getSingleInitialZoom(this));
             touchpadView.setDefaultSpanZoomMultiplier(AppSettings.getSpanInitialZoom(this));
+            touchpadView.setSmartViewportEnabled(AppSettings.isSmartViewport(this));
             if (fromDialog) {
                 touchpadView.setFollowCursor(AppSettings.isFollowCursorDefault(this));
             }

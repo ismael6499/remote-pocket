@@ -27,10 +27,19 @@ public class TouchpadView extends View {
         void onZoomChanged(float scale, boolean followCursor);
     }
 
+    public interface OnViewportChangeListener {
+        void onViewportChanged(boolean enabled, int x, int y, int w, int h);
+    }
+
     private WebSocketManager webSocketManager;
     private Vibrator vibrator;
     private ImageView zoomTargetView;
     private OnZoomChangeListener zoomChangeListener;
+    private OnViewportChangeListener viewportChangeListener;
+    private boolean smartViewportEnabled = true;
+    private long lastViewportSentMs = 0L;
+    private boolean lastViewportSentEnabled = false;
+    private int lastSentRoiX = -1, lastSentRoiY = -1, lastSentRoiW = -1, lastSentRoiH = -1;
 
     // Server-reported Desktop & Cursor Coordinates
     private int curX = -1, curY = -1;
@@ -237,6 +246,78 @@ public class TouchpadView extends View {
 
     public void setOnZoomChangeListener(OnZoomChangeListener listener) {
         this.zoomChangeListener = listener;
+    }
+
+    public void setOnViewportChangeListener(OnViewportChangeListener listener) {
+        this.viewportChangeListener = listener;
+    }
+
+    public void setSmartViewportEnabled(boolean enabled) {
+        this.smartViewportEnabled = enabled;
+        notifyViewportIfNeeded(true);
+    }
+
+    public void forceNotifyViewport() {
+        notifyViewportIfNeeded(true);
+    }
+
+    private void notifyViewportIfNeeded(boolean force) {
+        if (viewportChangeListener == null) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (!force && (now - lastViewportSentMs) < 65L) return;
+
+        int viewW = getWidth();
+        int viewH = getHeight();
+        boolean shouldEnable = smartViewportEnabled && isScreenMode && currentScale > 1.2f && viewW > 0 && viewH > 0 && scrW > 0 && scrH > 0;
+
+        if (!shouldEnable) {
+            if (force || lastViewportSentEnabled) {
+                lastViewportSentEnabled = false;
+                lastViewportSentMs = now;
+                lastSentRoiX = -1; lastSentRoiY = -1; lastSentRoiW = -1; lastSentRoiH = -1;
+                viewportChangeListener.onViewportChanged(false, 0, 0, 0, 0);
+            }
+            return;
+        }
+
+        int[] tl = viewToDesktopCoords(0f, 0f);
+        int[] br = viewToDesktopCoords(viewW, viewH);
+        if (tl == null || br == null) return;
+
+        int rawW = Math.max(64, br[0] - tl[0]);
+        int rawH = Math.max(64, br[1] - tl[1]);
+        int padX = Math.round(rawW * 0.18f);
+        int padY = Math.round(rawH * 0.18f);
+
+        int rx = Math.max(0, ((tl[0] - padX) / 8) * 8);
+        int ry = Math.max(0, ((tl[1] - padY) / 8) * 8);
+        int rRight = Math.min(scrW, ((br[0] + padX + 7) / 8) * 8);
+        int rBottom = Math.min(scrH, ((br[1] + padY + 7) / 8) * 8);
+        int rw = Math.max(64, rRight - rx);
+        int rh = Math.max(64, rBottom - ry);
+
+        double ratio = ((double) rw * rh) / ((double) scrW * scrH);
+        if (ratio >= 0.72) {
+            if (force || lastViewportSentEnabled) {
+                lastViewportSentEnabled = false;
+                lastViewportSentMs = now;
+                lastSentRoiX = -1; lastSentRoiY = -1; lastSentRoiW = -1; lastSentRoiH = -1;
+                viewportChangeListener.onViewportChanged(false, 0, 0, 0, 0);
+            }
+            return;
+        }
+
+        boolean movedEnough = !lastViewportSentEnabled
+                || Math.abs(rx - lastSentRoiX) >= 24
+                || Math.abs(ry - lastSentRoiY) >= 24
+                || Math.abs(rw - lastSentRoiW) >= 24
+                || Math.abs(rh - lastSentRoiH) >= 24;
+        if (force || movedEnough) {
+            lastViewportSentEnabled = true;
+            lastViewportSentMs = now;
+            lastSentRoiX = rx; lastSentRoiY = ry; lastSentRoiW = rw; lastSentRoiH = rh;
+            viewportChangeListener.onViewportChanged(true, rx, ry, rw, rh);
+        }
     }
 
     public void setScreenMode(boolean screenMode) {
@@ -486,6 +567,7 @@ public class TouchpadView extends View {
         if (zoomChangeListener != null) {
             zoomChangeListener.onZoomChanged(currentScale, followCursor);
         }
+        notifyViewportIfNeeded(false);
     }
 
     public void onEnterFullscreenLandscape() {
@@ -719,6 +801,7 @@ public class TouchpadView extends View {
         zoomTargetView.setScaleY(currentScale);
         zoomTargetView.setTranslationX(currentTransX);
         zoomTargetView.setTranslationY(currentTransY);
+        notifyViewportIfNeeded(false);
     }
 
     private void triggerHaptic(int durationMs) {
@@ -916,6 +999,7 @@ public class TouchpadView extends View {
                                     zoomTargetView.setTranslationX(currentTransX);
                                     zoomTargetView.setTranslationY(currentTransY);
                                 }
+                                notifyViewportIfNeeded(false);
                                 invalidate();
                             }
                         } else {

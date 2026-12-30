@@ -198,6 +198,14 @@ namespace InputHelper {
         private static bool needsSharpRefine = false;
         private static volatile bool progressiveSharpnessEnabled = true;
         private static volatile bool allowDeltaFrames = true;
+        private static volatile bool roiEnabled = false;
+        private static int roiX = 0, roiY = 0, roiW = 0, roiH = 0;
+        private static Bitmap cachedRoiBmp = null;
+        private static int cachedRoiW = 0, cachedRoiH = 0;
+        private static ulong lastRoiHash = 0;
+        private static long lastRoiSentMs = 0;
+        private static int lastRoiSentX = -1, lastRoiSentY = -1, lastRoiSentW = -1, lastRoiSentH = -1;
+        private static string lastStreamEngineName = "GDI-Delta";
         private static int lastHashW = 0, lastHashH = 0, lastHashQuality = 0;
         private static volatile bool forceNextFrame = true;
         private static volatile bool showCursorInFrame = false;
@@ -711,6 +719,12 @@ namespace InputHelper {
             deltaHeader[2] = (byte)'D';
             deltaHeader[3] = (byte)'1';
 
+            byte[] roiHeader = new byte[24];
+            roiHeader[0] = (byte)'R';
+            roiHeader[1] = (byte)'P';
+            roiHeader[2] = (byte)'V';
+            roiHeader[3] = (byte)'1';
+
             uint lastClipSeq = 0;
             try { lastClipSeq = GetClipboardSequenceNumber(); } catch { }
             long lastClipCheckMs = Environment.TickCount;
@@ -768,6 +782,28 @@ namespace InputHelper {
                                 allowDeltaFrames = (deltaFlag != 0);
                                 forceNextFrame = true;
                             }
+                        } else if (line.StartsWith("roi ", StringComparison.OrdinalIgnoreCase)) {
+                            string roiRest = line.Substring(4).Trim();
+                            if (roiRest.Equals("off", StringComparison.OrdinalIgnoreCase)) {
+                                if (roiEnabled) {
+                                    roiEnabled = false;
+                                    forceNextFrame = true;
+                                }
+                            } else {
+                                string[] rp = roiRest.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                                if (rp.Length == 4) {
+                                    int rx, ry, rw, rh;
+                                    if (int.TryParse(rp[0], out rx) && int.TryParse(rp[1], out ry)
+                                        && int.TryParse(rp[2], out rw) && int.TryParse(rp[3], out rh)
+                                        && rw >= 64 && rh >= 64) {
+                                        roiX = Math.Max(0, rx);
+                                        roiY = Math.Max(0, ry);
+                                        roiW = rw;
+                                        roiH = rh;
+                                        roiEnabled = true;
+                                    }
+                                }
+                            }
                         } else if (line.Equals("force", StringComparison.OrdinalIgnoreCase)) {
                             forceNextFrame = true;
                         }
@@ -812,11 +848,11 @@ namespace InputHelper {
                     string shape;
                     int jpegLen, dstX, dstY, dstW, dstH;
                     int capMs, encMs, changedPct;
-                    bool skipped, isDelta, isSharp;
+                    bool skipped, isDelta, isRoi, isSharp;
                     byte[] jpegBuf = CaptureScreenDeltaOrFull(
                         streamQuality, streamTargetHeight,
                         out cx, out cy, out sw, out sh, out shape, out jpegLen,
-                        out skipped, out isDelta, out isSharp,
+                        out skipped, out isDelta, out isRoi, out isSharp,
                         out dstX, out dstY, out dstW, out dstH,
                         out capMs, out encMs, out changedPct);
 
@@ -838,7 +874,22 @@ namespace InputHelper {
                     }
 
                     if (!skipped && jpegBuf != null && jpegLen > 0) {
-                        if (isDelta) {
+                        if (isRoi) {
+                            WriteInt32LE(roiHeader, 4, jpegLen);
+                            WriteUInt16LE(roiHeader, 8, cx);
+                            WriteUInt16LE(roiHeader, 10, cy);
+                            WriteUInt16LE(roiHeader, 12, sw);
+                            WriteUInt16LE(roiHeader, 14, sh);
+                            WriteUInt16LE(roiHeader, 16, dstX);
+                            WriteUInt16LE(roiHeader, 18, dstY);
+                            WriteUInt16LE(roiHeader, 20, dstW);
+                            WriteUInt16LE(roiHeader, 22, dstH);
+                            lock (stdoutBinLock) {
+                                rawOut.Write(roiHeader, 0, roiHeader.Length);
+                                rawOut.Write(jpegBuf, 0, jpegLen);
+                                rawOut.Flush();
+                            }
+                        } else if (isDelta) {
                             WriteInt32LE(deltaHeader, 4, jpegLen);
                             WriteUInt16LE(deltaHeader, 8, cx);
                             WriteUInt16LE(deltaHeader, 10, cy);
@@ -871,7 +922,7 @@ namespace InputHelper {
                     long statsNow = Environment.TickCount;
                     if (statsNow - lastStatsEmitMs >= 1000) {
                         lastStatsEmitMs = statsNow;
-                        string statsJson = "{\"engine\":\"GDI-Delta\",\"captureMs\":" + capMs
+                        string statsJson = "{\"engine\":\"" + lastStreamEngineName + "\",\"captureMs\":" + capMs
                             + ",\"encodeMs\":" + encMs
                             + ",\"height\":" + (isSharp ? Math.Max(streamTargetHeight, 1080) : streamTargetHeight)
                             + ",\"quality\":" + (isSharp ? Math.Max(streamQuality, 88) : streamQuality)
@@ -2107,17 +2158,46 @@ namespace InputHelper {
             }
         }
 
-        // Dirty-Rect + Progressive Sharpness binary capture engine
+        private static ulong ComputeFastRoiHash(Bitmap bmp) {
+            int w = bmp.Width;
+            int h = bmp.Height;
+            Rectangle rect = new Rectangle(0, 0, w, h);
+            BitmapData data = bmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            try {
+                int stride = data.Stride;
+                IntPtr scan0 = data.Scan0;
+                ulong hash = 14695981039346656037UL;
+                int rowStep = Math.Max(1, h / 28);
+                int colStep = Math.Max(3, (w / 32) * 3);
+                byte[] rowBuf = new byte[stride];
+                for (int y = 0; y < h; y += rowStep) {
+                    Marshal.Copy(IntPtr.Add(scan0, y * stride), rowBuf, 0, stride);
+                    for (int x = 0; x < w * 3; x += colStep) {
+                        hash ^= rowBuf[x];
+                        hash *= 1099511628211UL;
+                        hash ^= rowBuf[x + 1];
+                        hash *= 1099511628211UL;
+                        hash ^= rowBuf[x + 2];
+                        hash *= 1099511628211UL;
+                    }
+                }
+                return hash;
+            } finally {
+                bmp.UnlockBits(data);
+            }
+        }
+
+        // Dirty-Rect + Viewport ROI + Progressive Sharpness binary capture engine
         public static byte[] CaptureScreenDeltaOrFull(
             int quality, int targetHeight,
             out int curX, out int curY, out int scrW, out int scrH, out string cursorShape, out int jpegLen,
-            out bool skipped, out bool isDelta, out bool isSharp,
+            out bool skipped, out bool isDelta, out bool isRoi, out bool isSharp,
             out int dstX, out int dstY, out int dstW, out int dstH,
             out int captureMs, out int encodeMs, out int changedPct) {
 
             EnsureDesktopAccess();
             cursorShape = "arrow";
-            jpegLen = 0; skipped = false; isDelta = false; isSharp = false;
+            jpegLen = 0; skipped = false; isDelta = false; isRoi = false; isSharp = false;
             dstX = 0; dstY = 0; dstW = 0; dstH = 0;
             captureMs = 0; encodeMs = 0; changedPct = 0;
 
@@ -2145,6 +2225,95 @@ namespace InputHelper {
             }
 
             long nowMs = Environment.TickCount;
+
+            // FAST PATH: Viewport-Only ROI capture when phone is zoomed in (huge win in Span / dual-monitor!)
+            if (roiEnabled && allowDeltaFrames && !forceNextFrame && lastFullFrameMs > 0 && (nowMs - lastFullFrameMs) < 5000) {
+                int rx = Math.Max(0, Math.Min(srcW - 64, roiX));
+                int ry = Math.Max(0, Math.Min(srcH - 64, roiY));
+                int rw = Math.Max(64, Math.Min(srcW - rx, roiW));
+                int rh = Math.Max(64, Math.Min(srcH - ry, roiH));
+                // Only use ROI when it actually saves meaningful area (< 72% of desktop)
+                double roiRatio = ((double)rw * rh) / ((double)srcW * srcH);
+                if (roiRatio < 0.72) {
+                    try {
+                        IntPtr hRoiSrcDC = GetDC(IntPtr.Zero);
+                        bool roiCreated = false;
+                        if (hRoiSrcDC == IntPtr.Zero) {
+                            hRoiSrcDC = CreateDC("DISPLAY", null, null, IntPtr.Zero);
+                            roiCreated = true;
+                        }
+                        if (hRoiSrcDC != IntPtr.Zero) {
+                            try {
+                                if (cachedRoiBmp == null || cachedRoiW != rw || cachedRoiH != rh) {
+                                    if (cachedRoiBmp != null) { try { cachedRoiBmp.Dispose(); } catch { } }
+                                    cachedRoiBmp = new Bitmap(rw, rh, PixelFormat.Format24bppRgb);
+                                    cachedRoiW = rw; cachedRoiH = rh;
+                                    lastRoiHash = 0;
+                                }
+                                using (Graphics gRoi = Graphics.FromImage(cachedRoiBmp)) {
+                                    IntPtr hDst = gRoi.GetHdc();
+                                    try {
+                                        BitBlt(hDst, 0, 0, rw, rh, hRoiSrcDC, monX + rx, monY + ry, SRCCOPY | CAPTUREBLT);
+                                        try {
+                                            CURSORINFO pci;
+                                            pci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+                                            if (GetCursorInfo(out pci) && pci.flags == CURSOR_SHOWING && pci.hCursor != IntPtr.Zero) {
+                                                cursorShape = DetectCursorShape(pci.hCursor);
+                                                if (showCursorInFrame) {
+                                                    ICONINFO ii;
+                                                    if (GetIconInfo(pci.hCursor, out ii)) {
+                                                        int drawX = pci.ptScreenPos.X - (monX + rx) - ii.xHotspot;
+                                                        int drawY = pci.ptScreenPos.Y - (monY + ry) - ii.yHotspot;
+                                                        DrawIconEx(hDst, drawX, drawY, pci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003);
+                                                        if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+                                                        if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
+                                                    } else {
+                                                        DrawIconEx(hDst, pci.ptScreenPos.X - (monX + rx), pci.ptScreenPos.Y - (monY + ry), pci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003);
+                                                    }
+                                                }
+                                            }
+                                        } catch { }
+                                    } finally {
+                                        gRoi.ReleaseHdc(hDst);
+                                    }
+                                }
+                                captureMs = (int)Math.Max(0, Environment.TickCount - t0);
+                                lastStreamEngineName = "GDI-ROI";
+
+                                ulong rHash = ComputeFastRoiHash(cachedRoiBmp);
+                                bool roiMoved = (rx != lastRoiSentX || ry != lastRoiSentY || rw != lastRoiSentW || rh != lastRoiSentH);
+                                if (!roiMoved && rHash == lastRoiHash && (nowMs - lastRoiSentMs) < 1200) {
+                                    skipped = true;
+                                    return null;
+                                }
+                                lastRoiHash = rHash;
+                                lastRoiSentMs = nowMs;
+                                lastRoiSentX = rx; lastRoiSentY = ry; lastRoiSentW = rw; lastRoiSentH = rh;
+                                lastFrameSentMs = nowMs;
+
+                                long tRoiEnc = Environment.TickCount;
+                                int roiQ = Math.Max(68, Math.Min(88, quality));
+                                ImageCodecInfo roiEncoder = GetEncoder(ImageFormat.Jpeg);
+                                EncoderParameters roiParams = GetEncoderParams(roiQ);
+                                cachedJpegStream.SetLength(0);
+                                cachedRoiBmp.Save(cachedJpegStream, roiEncoder, roiParams);
+                                encodeMs = (int)Math.Max(0, Environment.TickCount - tRoiEnc);
+
+                                isRoi = true;
+                                dstX = rx; dstY = ry; dstW = rw; dstH = rh;
+                                changedPct = (int)Math.Round(roiRatio * 100.0);
+                                jpegLen = (int)cachedJpegStream.Length;
+                                return cachedJpegStream.GetBuffer();
+                            } finally {
+                                if (roiCreated) DeleteDC(hRoiSrcDC);
+                                else ReleaseDC(IntPtr.Zero, hRoiSrcDC);
+                            }
+                        }
+                    } catch { }
+                }
+            }
+            lastStreamEngineName = "GDI-Delta";
+
             bool doSharp = progressiveSharpnessEnabled && needsSharpRefine && (nowMs - lastMotionMs) >= 180;
             int effTargetH = doSharp ? Math.Max(targetHeight, Math.Min(srcH, 1080)) : targetHeight;
             int effQuality = doSharp ? Math.Max(quality, 88) : quality;

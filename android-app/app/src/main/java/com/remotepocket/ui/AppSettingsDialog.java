@@ -41,7 +41,7 @@ public class AppSettingsDialog extends Dialog {
     private MaterialButton btnQualityAuto, btnQuality540, btnQuality720, btnQuality1080;
     private MaterialButton btnSingleZoom10, btnSingleZoom15, btnSingleZoom20, btnSingleZoom25;
 
-    private SwitchMaterial switchFollowCursor, switchStartFullscreen, switchKeepScreenOn, switchShowPcCursor, switchProgressiveSharpness, switchShowPerfHud, switchAutoClipboardSync, switchShowShortcutsBar;
+    private SwitchMaterial switchFollowCursor, switchStartFullscreen, switchKeepScreenOn, switchShowPcCursor, switchProgressiveSharpness, switchSmartViewport, switchShowPerfHud, switchAutoClipboardSync, switchShowShortcutsBar;
     private SwitchMaterial switchInvertScroll, switchHaptic;
     private SeekBar seekMouseSensitivity, seekScrollSensitivity;
     private TextView txtMouseSensitivityVal, txtScrollSensitivityVal;
@@ -118,6 +118,7 @@ public class AppSettingsDialog extends Dialog {
         switchKeepScreenOn = findViewById(R.id.switchKeepScreenOn);
         switchShowPcCursor = findViewById(R.id.switchShowPcCursor);
         switchProgressiveSharpness = findViewById(R.id.switchProgressiveSharpness);
+        switchSmartViewport = findViewById(R.id.switchSmartViewport);
         switchShowPerfHud = findViewById(R.id.switchShowPerfHud);
         switchAutoClipboardSync = findViewById(R.id.switchAutoClipboardSync);
         switchShowShortcutsBar = findViewById(R.id.switchShowShortcutsBar);
@@ -195,6 +196,7 @@ public class AppSettingsDialog extends Dialog {
 
         switchShowPcCursor.setChecked(AppSettings.isShowPcCursor(ctx));
         switchProgressiveSharpness.setChecked(AppSettings.isProgressiveSharpness(ctx));
+        switchSmartViewport.setChecked(AppSettings.isSmartViewport(ctx));
         switchShowPerfHud.setChecked(AppSettings.isShowPerfHud(ctx));
         switchAutoClipboardSync.setChecked(AppSettings.isAutoClipboardSync(ctx));
         switchShowShortcutsBar.setChecked(AppSettings.isShowShortcutsBar(ctx));
@@ -367,6 +369,11 @@ public class AppSettingsDialog extends Dialog {
         switchProgressiveSharpness.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (isBindingUi) return;
             AppSettings.setProgressiveSharpness(getContext(), isChecked);
+            notifyChanged();
+        });
+        switchSmartViewport.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isBindingUi) return;
+            AppSettings.setSmartViewport(getContext(), isChecked);
             notifyChanged();
         });
         switchShowPerfHud.setOnCheckedChangeListener((buttonView, isChecked) -> {

@@ -319,6 +319,8 @@
     <!-- Progressive Sharpness & Performance HUD -->
     <string name="settings_progressive_sharpness">Progressive Sharpness</string>
     <string name="settings_progressive_sharpness_desc">Automatically sends a crisp 1080p frame when motion stops.</string>
+    <string name="settings_smart_viewport">Smart Viewport (ROI)</string>
+    <string name="settings_smart_viewport_desc">When zoomed in, capture only the visible area at native 1:1 sharpness for much higher FPS and lower bandwidth.</string>
     <string name="settings_show_perf_hud">Show Performance HUD</string>
     <string name="settings_show_perf_hud_desc">Display real-time FPS, bitrate, ping, delta stats, and capture latency.</string>
     <string name="perf_hud_waiting">HUD waiting for stream…</string>

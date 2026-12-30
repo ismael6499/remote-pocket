@@ -282,6 +282,19 @@ public class WebSocketManager {
         sendJson(obj);
     }
 
+    public void sendViewport(boolean enabled, int x, int y, int w, int h) {
+        JsonObject obj = new JsonObject();
+        obj.addProperty("type", "set_viewport");
+        obj.addProperty("enabled", enabled);
+        if (enabled) {
+            obj.addProperty("x", x);
+            obj.addProperty("y", y);
+            obj.addProperty("w", w);
+            obj.addProperty("h", h);
+        }
+        sendJson(obj);
+    }
+
     public void sendPing() {
         lastPingSentMs = android.os.SystemClock.uptimeMillis();
         JsonObject obj = new JsonObject();
