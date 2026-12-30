@@ -365,11 +365,13 @@ public class MainActivity extends AppCompatActivity {
     private android.graphics.Canvas screenCanvas = null;
     private Bitmap tileDecodeBmp = null;
     private final Object canvasLock = new Object();
+    private final BitmapFactory.Options boundsOptions = new BitmapFactory.Options();
     private final BitmapFactory.Options fullDecodeOptions = new BitmapFactory.Options();
     private final BitmapFactory.Options tileDecodeOptions = new BitmapFactory.Options();
 
     private void drainAndDecodeFrames() {
         try {
+            boundsOptions.inJustDecodeBounds = true;
             fullDecodeOptions.inMutable = true;
             fullDecodeOptions.inSampleSize = 1;
             fullDecodeOptions.inPreferredConfig = Bitmap.Config.ARGB_8888;
@@ -390,7 +392,14 @@ public class MainActivity extends AppCompatActivity {
                     if (screenCanvasBmp == null || screenCanvasBmp.isRecycled() || screenCanvas == null) {
                         continue; // Wait for next full keyframe
                     }
-                    tileDecodeOptions.inBitmap = (tileDecodeBmp != null && !tileDecodeBmp.isRecycled()) ? tileDecodeBmp : null;
+                    // Strictly check exact WxH before reusing inBitmap to prevent row-stride shear
+                    boundsOptions.outWidth = 0;
+                    boundsOptions.outHeight = 0;
+                    BitmapFactory.decodeByteArray(packet, 20, packet.length - 20, boundsOptions);
+                    boolean tileMatches = (tileDecodeBmp != null && !tileDecodeBmp.isRecycled()
+                            && boundsOptions.outWidth == tileDecodeBmp.getWidth()
+                            && boundsOptions.outHeight == tileDecodeBmp.getHeight());
+                    tileDecodeOptions.inBitmap = tileMatches ? tileDecodeBmp : null;
                     Bitmap tile = null;
                     try {
                         tile = BitmapFactory.decodeByteArray(packet, 20, packet.length - 20, tileDecodeOptions);
@@ -428,9 +437,18 @@ public class MainActivity extends AppCompatActivity {
                     offset = 12;
                 }
 
+                // Strictly check exact WxH before reusing inBitmap to eliminate diagonal stride corruption
+                boundsOptions.outWidth = 0;
+                boundsOptions.outHeight = 0;
+                BitmapFactory.decodeByteArray(packet, offset, packet.length - offset, boundsOptions);
+
                 Bitmap bmp = null;
+                boolean replacedBitmap = false;
                 synchronized (canvasLock) {
-                    fullDecodeOptions.inBitmap = (screenCanvasBmp != null && !screenCanvasBmp.isRecycled()) ? screenCanvasBmp : null;
+                    boolean exactMatch = (screenCanvasBmp != null && !screenCanvasBmp.isRecycled()
+                            && boundsOptions.outWidth == screenCanvasBmp.getWidth()
+                            && boundsOptions.outHeight == screenCanvasBmp.getHeight());
+                    fullDecodeOptions.inBitmap = exactMatch ? screenCanvasBmp : null;
                     try {
                         bmp = BitmapFactory.decodeByteArray(packet, offset, packet.length - offset, fullDecodeOptions);
                     } catch (IllegalArgumentException mismatch) {
@@ -440,17 +458,21 @@ public class MainActivity extends AppCompatActivity {
                     if (bmp != null && (bmp != screenCanvasBmp || screenCanvas == null)) {
                         screenCanvasBmp = bmp;
                         screenCanvas = new android.graphics.Canvas(screenCanvasBmp);
+                        replacedBitmap = true;
                     }
                 }
                 if (bmp != null) {
                     final Bitmap finalBmp = screenCanvasBmp;
+                    final boolean needSetBitmap = replacedBitmap;
                     final int finalCurX = curX;
                     final int finalCurY = curY;
                     final int finalScrW = scrW;
                     final int finalScrH = scrH;
                     runOnUiThread(() -> {
                         if (imgScreenPreview != null && !finalBmp.isRecycled()) {
-                            imgScreenPreview.setImageBitmap(finalBmp);
+                            if (needSetBitmap) {
+                                imgScreenPreview.setImageBitmap(finalBmp);
+                            }
                             imgScreenPreview.invalidate();
                         }
                         if (touchpadView != null) {
