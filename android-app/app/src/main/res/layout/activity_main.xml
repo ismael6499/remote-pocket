@@ -326,6 +326,14 @@
             android:scaleType="fitCenter"
             android:visibility="gone" />
 
+        <!-- Hardware H.264 Stream View (MediaCodec TextureView) -->
+        <com.remotepocket.ui.H264PlayerView
+            android:id="@+id/h264PlayerView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center"
+            android:visibility="gone" />
+
         <!-- Hint Text for Trackpad -->
         <TextView
             android:id="@+id/txtTouchpadHint"

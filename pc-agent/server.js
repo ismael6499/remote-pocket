@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const { spawn, exec, execFile } = require('child_process');
+const { H264Streamer, probeEncoder } = require('./h264_streamer');
 require('dotenv').config();
 
 process.on('uncaughtException', (err) => {
@@ -190,6 +191,9 @@ startInputProcess();
 // SCREEN STREAMING & MULTI-MONITOR MANAGER
 // ==========================================
 let screenStreamProcess = null;
+const h264Streamer = new H264Streamer();
+let streamCodecPref = 'auto'; // 'auto' | 'h264' | 'mjpeg'
+let h264BitrateKbps = 4000;
 const screenSubscribers = new Set();
 
 let currentScreenFps = 30;
@@ -365,12 +369,112 @@ function stopAutoAdaptLoop() {
   maxBufferedInWindow = 0;
 }
 
+function getActiveMonitorBounds() {
+  const info = cachedMonitorsInfo || {};
+  if (currentMonitorIndex === -1) {
+    if (info.virtualDesktop && info.virtualDesktop.w > 0 && info.virtualDesktop.h > 0) {
+      return info.virtualDesktop;
+    }
+    return { x: 0, y: 0, w: 1920, h: 1080 };
+  }
+  const list = Array.isArray(info.monitors) ? info.monitors : [];
+  const found = list.find(m => m.index === currentMonitorIndex) || list[0];
+  if (found && found.w > 0 && found.h > 0) {
+    return { x: found.x || 0, y: found.y || 0, w: found.w, h: found.h };
+  }
+  return { x: 0, y: 0, w: 1920, h: 1080 };
+}
+
+function shouldUseH264() {
+  if (streamCodecPref === 'mjpeg') return false;
+  const info = h264Streamer.getInfo();
+  if (!info.available) return false;
+  for (const client of screenSubscribers) {
+    if (client.readyState === WebSocket.OPEN && client.supportsH264) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function restartActiveStreamer() {
+  if (screenSubscribers.size === 0) return;
+  stopScreenStreamer();
+  setTimeout(() => {
+    if (screenSubscribers.size > 0) {
+      startScreenStreamer(currentScreenFps);
+    }
+  }, 180);
+}
+
 function startScreenStreamer(fps = currentScreenFps) {
+  if (screenStreamProcess || h264Streamer.isRunning()) return;
+  const targetFps = Math.max(1, Math.min(60, fps));
+  const { height, quality } = getEffectiveStreamParams();
+
+  if (shouldUseH264()) {
+    const bounds = getActiveMonitorBounds();
+    const started = h264Streamer.start({
+      bounds,
+      fps: targetFps,
+      targetHeight: height,
+      bitrateKbps: h264BitrateKbps,
+      showCursor: showPcCursor,
+      onPacket: (packet, isKeyframe) => {
+        let anyDropped = false;
+        for (const client of screenSubscribers) {
+          if (client.readyState === WebSocket.OPEN && client.supportsH264) {
+            if (isKeyframe) {
+              client.h264WaitKeyframe = false;
+            } else if (client.h264WaitKeyframe) {
+              continue;
+            }
+            const buf = client.bufferedAmount || 0;
+            if (!isKeyframe && buf > 256 * 1024) {
+              client.h264WaitKeyframe = true;
+              anyDropped = true;
+              continue;
+            }
+            client.send(packet, { binary: true });
+          }
+        }
+        return anyDropped;
+      },
+      onStats: (st) => {
+        let peakBufKB = 0;
+        for (const client of screenSubscribers) {
+          const kb = Math.round((client.bufferedAmount || 0) / 1024);
+          if (kb > peakBufKB) peakBufKB = kb;
+        }
+        const outPayload = JSON.stringify({
+          type: 'stream_stats',
+          ...st,
+          qualityMode: screenQualityMode,
+          bufferedKB: peakBufKB
+        });
+        for (const client of screenSubscribers) {
+          if (client.readyState === WebSocket.OPEN) {
+            try { client.send(outPayload); } catch (e) {}
+          }
+        }
+      },
+      onFallback: (reason) => {
+        console.log(`[H264Stream] Falling back to GDI-Delta (${reason})`);
+        if (screenSubscribers.size > 0 && !screenStreamProcess) {
+          startMjpegStreamer(targetFps, height, quality);
+        }
+      }
+    });
+    if (started) return;
+  }
+
+  startMjpegStreamer(targetFps, height, quality);
+}
+
+function startMjpegStreamer(targetFps, height, quality) {
   if (screenStreamProcess) return;
   if (!fs.existsSync(INPUT_HELPER_PATH)) return;
 
-  const targetFps = Math.max(1, Math.min(60, fps));
-  const { height, quality } = getEffectiveStreamParams();
   lastCursorShape = '';
   console.log(`[ScreenStream] Starting binary stream (Monitor ${currentMonitorIndex}, ${targetFps} FPS, mode=${screenQualityMode}, ${height}p, ${quality}% quality, showCursor=${showPcCursor})...`);
   try {
@@ -658,6 +762,7 @@ function startScreenStreamer(fps = currentScreenFps) {
 
 function stopScreenStreamer() {
   stopAutoAdaptLoop();
+  h264Streamer.stop();
   if (screenStreamProcess) {
     console.log('[ScreenStream] No subscribers active. Stopping streamer (0% CPU mode)...');
     try {
@@ -1488,6 +1593,8 @@ function handleWebSocketMessage(ws, data) {
     case 'start_screen_stream':
       ws.isSubscribedToScreen = true;
       ws.supportsDelta = Boolean(data.supportsDelta);
+      ws.supportsH264 = Boolean(data.supportsH264);
+      ws.h264WaitKeyframe = true;
       subscribeScreen(ws);
       if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
         try {
@@ -1496,6 +1603,21 @@ function handleWebSocketMessage(ws, data) {
         } catch (e) {}
       }
       ws.send(JSON.stringify({ type: 'screen_stream_started' }));
+      break;
+    case 'set_stream_codec':
+      if (typeof data.codec === 'string') {
+        const allowed = ['auto', 'h264', 'mjpeg'];
+        streamCodecPref = allowed.includes(data.codec) ? data.codec : 'auto';
+        console.log(`[ScreenStream] Codec preference set to: ${streamCodecPref}`);
+        restartActiveStreamer();
+      }
+      break;
+    case 'set_h264_bitrate':
+      if (typeof data.kbps === 'number') {
+        h264BitrateKbps = Math.max(500, Math.min(20000, Math.round(data.kbps)));
+        console.log(`[ScreenStream] H.264 bitrate set to: ${h264BitrateKbps} kbps`);
+        if (h264Streamer.isRunning()) restartActiveStreamer();
+      }
       break;
     case 'stop_screen_stream':
       if (ws.isSubscribedToScreen) {
@@ -1510,7 +1632,9 @@ function handleWebSocketMessage(ws, data) {
         const newFps = Math.max(1, Math.min(60, Math.round(data.fps)));
         currentScreenFps = newFps;
         console.log(`[ScreenStream] Client requested ${newFps} FPS`);
-        if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
+        if (h264Streamer.isRunning()) {
+          restartActiveStreamer();
+        } else if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
           try {
             screenStreamProcess.stdin.write(`fps ${newFps}\n`);
           } catch (e) {}
@@ -1524,7 +1648,9 @@ function handleWebSocketMessage(ws, data) {
     case 'set_show_pc_cursor':
       showPcCursor = Boolean(data.show);
       console.log(`[ScreenStream] Show PC cursor in frames: ${showPcCursor}`);
-      if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
+      if (h264Streamer.isRunning()) {
+        restartActiveStreamer();
+      } else if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
         try {
           screenStreamProcess.stdin.write(`cursor ${showPcCursor ? 1 : 0}\n`);
         } catch (e) {}
@@ -1596,7 +1722,9 @@ function handleWebSocketMessage(ws, data) {
         currentMonitorIndex = targetIndex;
         console.log(`[Monitor] Switched to monitor index ${targetIndex}`);
         sendInputCommand(`monitor ${targetIndex}`);
-        if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
+        if (h264Streamer.isRunning()) {
+          fetchMonitorsInfo(() => restartActiveStreamer());
+        } else if (screenStreamProcess && screenStreamProcess.stdin && !screenStreamProcess.stdin.destroyed) {
           try {
             screenStreamProcess.stdin.write(`monitor ${targetIndex}\n`);
           } catch (e) {}

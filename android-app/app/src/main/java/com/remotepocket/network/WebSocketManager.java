@@ -275,6 +275,20 @@ public class WebSocketManager {
         sendJson(obj);
     }
 
+    public void sendStreamCodec(String codec) {
+        JsonObject obj = new JsonObject();
+        obj.addProperty("type", "set_stream_codec");
+        obj.addProperty("codec", codec != null ? codec : "auto");
+        sendJson(obj);
+    }
+
+    public void sendH264Bitrate(int kbps) {
+        JsonObject obj = new JsonObject();
+        obj.addProperty("type", "set_h264_bitrate");
+        obj.addProperty("kbps", kbps);
+        sendJson(obj);
+    }
+
     public void sendProgressiveSharpness(boolean enabled) {
         JsonObject obj = new JsonObject();
         obj.addProperty("type", "set_progressive_sharpness");
@@ -454,6 +468,7 @@ public class WebSocketManager {
         JsonObject obj = new JsonObject();
         obj.addProperty("type", "start_screen_stream");
         obj.addProperty("supportsDelta", true);
+        obj.addProperty("supportsH264", true);
         sendJson(obj);
     }
 

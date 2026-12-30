@@ -38,6 +38,9 @@ public class AppSettingsDialog extends Dialog {
     private MaterialButton btnSingleTargetPrimary, btnSingleTargetFirst, btnSingleTargetLast;
     private MaterialButton btnStartupTabScreen, btnStartupTabTrackpad;
     private MaterialButton btnFps2, btnFps15, btnFps30, btnFps60;
+    private MaterialButton btnCodecAuto, btnCodecMjpeg, btnCodecH264;
+    private View layoutH264Bitrate;
+    private MaterialButton btnBitrate2m, btnBitrate4m, btnBitrate8m, btnBitrate12m;
     private MaterialButton btnQualityAuto, btnQuality540, btnQuality720, btnQuality1080;
     private MaterialButton btnSingleZoom10, btnSingleZoom15, btnSingleZoom20, btnSingleZoom25;
 
@@ -102,6 +105,15 @@ public class AppSettingsDialog extends Dialog {
         btnFps15 = findViewById(R.id.btnFps15);
         btnFps30 = findViewById(R.id.btnFps30);
         btnFps60 = findViewById(R.id.btnFps60);
+
+        btnCodecAuto = findViewById(R.id.btnCodecAuto);
+        btnCodecMjpeg = findViewById(R.id.btnCodecMjpeg);
+        btnCodecH264 = findViewById(R.id.btnCodecH264);
+        layoutH264Bitrate = findViewById(R.id.layoutH264Bitrate);
+        btnBitrate2m = findViewById(R.id.btnBitrate2m);
+        btnBitrate4m = findViewById(R.id.btnBitrate4m);
+        btnBitrate8m = findViewById(R.id.btnBitrate8m);
+        btnBitrate12m = findViewById(R.id.btnBitrate12m);
 
         btnQualityAuto = findViewById(R.id.btnQualityAuto);
         btnQuality540 = findViewById(R.id.btnQuality540);
@@ -187,6 +199,18 @@ public class AppSettingsDialog extends Dialog {
         styleOptionButton(btnFps15, fps == 15, R.color.accent_indigo);
         styleOptionButton(btnFps30, fps == 30, R.color.accent_emerald);
         styleOptionButton(btnFps60, fps == 60, R.color.accent_cyan);
+
+        String codec = AppSettings.getStreamCodec(ctx);
+        styleOptionButton(btnCodecAuto, AppSettings.CODEC_AUTO.equals(codec), R.color.accent_cyan);
+        styleOptionButton(btnCodecMjpeg, AppSettings.CODEC_MJPEG.equals(codec), R.color.accent_indigo);
+        styleOptionButton(btnCodecH264, AppSettings.CODEC_H264.equals(codec), R.color.accent_emerald);
+        layoutH264Bitrate.setVisibility(AppSettings.CODEC_MJPEG.equals(codec) ? View.GONE : View.VISIBLE);
+
+        int bitrate = AppSettings.getH264BitrateKbps(ctx);
+        styleOptionButton(btnBitrate2m, bitrate <= 2500, R.color.accent_amber);
+        styleOptionButton(btnBitrate4m, bitrate > 2500 && bitrate <= 6000, R.color.accent_emerald);
+        styleOptionButton(btnBitrate8m, bitrate > 6000 && bitrate <= 10000, R.color.accent_cyan);
+        styleOptionButton(btnBitrate12m, bitrate > 10000, R.color.accent_indigo);
 
         String qualityMode = AppSettings.getScreenQualityMode(ctx);
         styleOptionButton(btnQualityAuto, AppSettings.QUALITY_AUTO.equals(qualityMode), R.color.accent_cyan);
@@ -355,6 +379,14 @@ public class AppSettingsDialog extends Dialog {
         btnFps15.setOnClickListener(v -> setFps(v, 15));
         btnFps30.setOnClickListener(v -> setFps(v, 30));
         btnFps60.setOnClickListener(v -> setFps(v, 60));
+
+        btnCodecAuto.setOnClickListener(v -> setStreamCodec(v, AppSettings.CODEC_AUTO));
+        btnCodecMjpeg.setOnClickListener(v -> setStreamCodec(v, AppSettings.CODEC_MJPEG));
+        btnCodecH264.setOnClickListener(v -> setStreamCodec(v, AppSettings.CODEC_H264));
+        btnBitrate2m.setOnClickListener(v -> setH264Bitrate(v, 2000));
+        btnBitrate4m.setOnClickListener(v -> setH264Bitrate(v, 4000));
+        btnBitrate8m.setOnClickListener(v -> setH264Bitrate(v, 8000));
+        btnBitrate12m.setOnClickListener(v -> setH264Bitrate(v, 12000));
 
         btnQualityAuto.setOnClickListener(v -> setQualityMode(v, AppSettings.QUALITY_AUTO));
         btnQuality540.setOnClickListener(v -> setQualityMode(v, AppSettings.QUALITY_540));
@@ -634,6 +666,20 @@ public class AppSettingsDialog extends Dialog {
     private void setQualityMode(View v, String mode) {
         haptic(v);
         AppSettings.setScreenQualityMode(getContext(), mode);
+        loadValuesToUi();
+        notifyChanged();
+    }
+
+    private void setStreamCodec(View v, String codec) {
+        haptic(v);
+        AppSettings.setStreamCodec(getContext(), codec);
+        loadValuesToUi();
+        notifyChanged();
+    }
+
+    private void setH264Bitrate(View v, int kbps) {
+        haptic(v);
+        AppSettings.setH264BitrateKbps(getContext(), kbps);
         loadValuesToUi();
         notifyChanged();
     }

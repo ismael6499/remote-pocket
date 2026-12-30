@@ -34,6 +34,7 @@ public class TouchpadView extends View {
     private WebSocketManager webSocketManager;
     private Vibrator vibrator;
     private ImageView zoomTargetView;
+    private View secondaryZoomTarget;
     private OnZoomChangeListener zoomChangeListener;
     private OnViewportChangeListener viewportChangeListener;
     private boolean smartViewportEnabled = true;
@@ -242,6 +243,29 @@ public class TouchpadView extends View {
 
     public void setZoomTarget(ImageView view) {
         this.zoomTargetView = view;
+    }
+
+    public void setSecondaryZoomTarget(View view) {
+        this.secondaryZoomTarget = view;
+    }
+
+    private void applyTargetTransform(float scale, float tx, float ty, float pivotX, float pivotY) {
+        if (zoomTargetView != null) {
+            zoomTargetView.setPivotX(pivotX);
+            zoomTargetView.setPivotY(pivotY);
+            zoomTargetView.setScaleX(scale);
+            zoomTargetView.setScaleY(scale);
+            zoomTargetView.setTranslationX(tx);
+            zoomTargetView.setTranslationY(ty);
+        }
+        if (secondaryZoomTarget != null) {
+            secondaryZoomTarget.setPivotX(pivotX);
+            secondaryZoomTarget.setPivotY(pivotY);
+            secondaryZoomTarget.setScaleX(scale);
+            secondaryZoomTarget.setScaleY(scale);
+            secondaryZoomTarget.setTranslationX(tx);
+            secondaryZoomTarget.setTranslationY(ty);
+        }
     }
 
     public void setOnZoomChangeListener(OnZoomChangeListener listener) {
@@ -795,12 +819,7 @@ public class TouchpadView extends View {
         currentTransX = Math.max(-limitTx, Math.min(limitTx, targetTx));
         currentTransY = Math.max(-limitTy, Math.min(limitTy, targetTy));
 
-        zoomTargetView.setPivotX(viewW / 2f);
-        zoomTargetView.setPivotY(viewH / 2f);
-        zoomTargetView.setScaleX(currentScale);
-        zoomTargetView.setScaleY(currentScale);
-        zoomTargetView.setTranslationX(currentTransX);
-        zoomTargetView.setTranslationY(currentTransY);
+        applyTargetTransform(currentScale, currentTransX, currentTransY, viewW / 2f, viewH / 2f);
         notifyViewportIfNeeded(false);
     }
 
@@ -998,6 +1017,10 @@ public class TouchpadView extends View {
                                 if (zoomTargetView != null) {
                                     zoomTargetView.setTranslationX(currentTransX);
                                     zoomTargetView.setTranslationY(currentTransY);
+                                }
+                                if (secondaryZoomTarget != null) {
+                                    secondaryZoomTarget.setTranslationX(currentTransX);
+                                    secondaryZoomTarget.setTranslationY(currentTransY);
                                 }
                                 notifyViewportIfNeeded(false);
                                 invalidate();

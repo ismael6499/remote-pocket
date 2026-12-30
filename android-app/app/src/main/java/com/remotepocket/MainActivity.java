@@ -58,6 +58,7 @@ import com.remotepocket.network.WebSocketManager;
 import com.remotepocket.ui.DeviceManagerDialog;
 import com.remotepocket.ui.FloatingScrollBarView;
 import com.remotepocket.ui.FloatingShortcutsBarView;
+import com.remotepocket.ui.H264PlayerView;
 import com.remotepocket.ui.LogViewerDialog;
 import com.remotepocket.ui.PcKeyboardDialog;
 import com.remotepocket.ui.SystemSheet;
@@ -94,6 +95,8 @@ public class MainActivity extends AppCompatActivity {
     private TextView txtDeviceName, txtDeviceStatus, txtTouchpadHint;
     private View viewStatusDot;
     private ImageView imgScreenPreview;
+    private H264PlayerView h264PlayerView;
+    private boolean isH264Active = false;
     private TouchpadView touchpadView;
     private FloatingScrollBarView floatingScrollBar;
     private FloatingShortcutsBarView floatingShortcutsBar;
@@ -321,6 +324,7 @@ public class MainActivity extends AppCompatActivity {
         txtTouchpadHint = findViewById(R.id.txtTouchpadHint);
         viewStatusDot = findViewById(R.id.viewStatusDot);
         imgScreenPreview = findViewById(R.id.imgScreenPreview);
+        h264PlayerView = findViewById(R.id.h264PlayerView);
         touchpadView = findViewById(R.id.touchpadView);
         floatingScrollBar = findViewById(R.id.floatingScrollBar);
         floatingShortcutsBar = findViewById(R.id.floatingShortcutsBar);
@@ -627,6 +631,9 @@ public class MainActivity extends AppCompatActivity {
             });
         }
         touchpadView.setZoomTarget(imgScreenPreview);
+        if (h264PlayerView != null) {
+            touchpadView.setSecondaryZoomTarget(h264PlayerView);
+        }
         touchpadView.setOnZoomChangeListener(this::updateScreenControlsUi);
         touchpadView.setOnViewportChangeListener((enabled, x, y, w, h) -> {
             if (webSocketManager != null && webSocketManager.isConnected()) {
@@ -646,6 +653,8 @@ public class MainActivity extends AppCompatActivity {
                 webSocketManager.sendShowPcCursor(AppSettings.isShowPcCursor(MainActivity.this));
                 webSocketManager.sendScreenQuality(AppSettings.getScreenQualityMode(MainActivity.this));
                 webSocketManager.sendProgressiveSharpness(AppSettings.isProgressiveSharpness(MainActivity.this));
+                webSocketManager.sendStreamCodec(AppSettings.getStreamCodec(MainActivity.this));
+                webSocketManager.sendH264Bitrate(AppSettings.getH264BitrateKbps(MainActivity.this));
                 if (touchpadView != null) {
                     touchpadView.setSmartViewportEnabled(AppSettings.isSmartViewport(MainActivity.this));
                 }
@@ -675,8 +684,40 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onScreenFrame(byte[] packet) {
-                if (isScreenMode && packet != null && packet.length > 0) {
-                    byte[] prev = latestFrameRef.get();
+                if (!isScreenMode || packet == null || packet.length == 0) return;
+
+                // Hardware H.264 stream ('RPH1'): feed straight in-order to MediaCodec TextureView
+                if (packet.length > 12 && packet[0] == 'R' && packet[1] == 'P' && packet[2] == 'H' && packet[3] == '1') {
+                    boolean isKf = (packet[4] & 0x01) != 0;
+                    localHudFrames.incrementAndGet();
+                    localHudBytes.addAndGet(packet.length);
+                    if (isKf) localHudFulls.incrementAndGet();
+                    else localHudDeltas.incrementAndGet();
+                    if (!isH264Active) {
+                        isH264Active = true;
+                        runOnUiThread(() -> {
+                            if (imgScreenPreview != null) imgScreenPreview.setVisibility(View.GONE);
+                            if (h264PlayerView != null) h264PlayerView.setVisibility(View.VISIBLE);
+                        });
+                    }
+                    if (h264PlayerView != null) {
+                        h264PlayerView.feedH264Packet(packet);
+                    }
+                    return;
+                }
+
+                if (isH264Active) {
+                    isH264Active = false;
+                    runOnUiThread(() -> {
+                        if (h264PlayerView != null) {
+                            h264PlayerView.setVisibility(View.GONE);
+                            h264PlayerView.resetDecoder();
+                        }
+                        if (imgScreenPreview != null) imgScreenPreview.setVisibility(View.VISIBLE);
+                    });
+                }
+
+                byte[] prev = latestFrameRef.get();
                     boolean isDeltaOrRoi = packet.length > 20 && packet[0] == 'R' && packet[1] == 'P' && packet[2] == 'K' && (packet[3] == 'D' || packet[3] == 'V');
                     boolean prevIsFull = prev != null && prev.length > 12 && prev[0] == 'R' && prev[1] == 'P' && prev[2] == 'K' && prev[3] == 'T';
                     if (isDeltaOrRoi && prevIsFull) {
@@ -690,7 +731,6 @@ public class MainActivity extends AppCompatActivity {
                     if (isDecodingFrame.compareAndSet(false, true)) {
                         frameDecoderExecutor.execute(MainActivity.this::drainAndDecodeFrames);
                     }
-                }
             }
 
             @Override
@@ -1735,7 +1775,8 @@ public class MainActivity extends AppCompatActivity {
             tabTrackpad.setBackgroundTintList(ColorStateList.valueOf(ContextCompat.getColor(this, R.color.btn_surface)));
             tabTrackpad.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
 
-            imgScreenPreview.setVisibility(View.VISIBLE);
+            imgScreenPreview.setVisibility(isH264Active ? View.GONE : View.VISIBLE);
+            if (h264PlayerView != null) h264PlayerView.setVisibility(isH264Active ? View.VISIBLE : View.GONE);
             txtTouchpadHint.setVisibility(View.GONE);
             if (!isFullscreen) {
                 if (isScreenControlsCollapsed) {
@@ -1762,6 +1803,7 @@ public class MainActivity extends AppCompatActivity {
             tabScreen.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
 
             imgScreenPreview.setVisibility(View.GONE);
+            if (h264PlayerView != null) h264PlayerView.setVisibility(View.GONE);
             if (layoutScreenControls != null) {
                 layoutScreenControls.setVisibility(View.GONE);
             }
@@ -1971,6 +2013,8 @@ public class MainActivity extends AppCompatActivity {
             webSocketManager.sendShowPcCursor(AppSettings.isShowPcCursor(this));
             webSocketManager.sendScreenQuality(AppSettings.getScreenQualityMode(this));
             webSocketManager.sendProgressiveSharpness(AppSettings.isProgressiveSharpness(this));
+            webSocketManager.sendStreamCodec(AppSettings.getStreamCodec(this));
+            webSocketManager.sendH264Bitrate(AppSettings.getH264BitrateKbps(this));
         }
 
         boolean showHud = AppSettings.isShowPerfHud(this);
@@ -2638,6 +2682,9 @@ public class MainActivity extends AppCompatActivity {
         }
         if (floatingShortcutsBar != null) {
             floatingShortcutsBar.cleanup();
+        }
+        if (h264PlayerView != null) {
+            h264PlayerView.release();
         }
         keyRepeatHandler.removeCallbacksAndMessages(null);
         udpDiscovery.stop();

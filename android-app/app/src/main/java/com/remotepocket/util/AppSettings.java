@@ -34,6 +34,10 @@ public final class AppSettings {
     public static final String QUALITY_720 = "720";
     public static final String QUALITY_1080 = "1080";
 
+    public static final String CODEC_AUTO = "auto";
+    public static final String CODEC_MJPEG = "mjpeg";
+    public static final String CODEC_H264 = "h264";
+
     public static final String KEY_DEFAULT_MONITOR_MODE = "pref_default_monitor_mode";
     public static final String KEY_DEFAULT_SINGLE_MONITOR = "pref_default_single_monitor";
     public static final String KEY_LAST_MONITOR_INDEX = "pref_last_monitor_index";
@@ -51,6 +55,8 @@ public final class AppSettings {
     public static final String KEY_KEEP_SCREEN_ON = "pref_keep_screen_on";
     public static final String KEY_SHOW_PC_CURSOR = "pref_show_pc_cursor";
     public static final String KEY_SCREEN_QUALITY_MODE = "pref_screen_quality_mode";
+    public static final String KEY_STREAM_CODEC = "pref_stream_codec";
+    public static final String KEY_H264_BITRATE_KBPS = "pref_h264_bitrate_kbps";
     public static final String KEY_PROGRESSIVE_SHARPNESS = "pref_progressive_sharpness";
     public static final String KEY_SMART_VIEWPORT = "pref_smart_viewport";
     public static final String KEY_SHOW_PERF_HUD = "pref_show_perf_hud";
@@ -221,6 +227,22 @@ public final class AppSettings {
 
     public static void setScreenQualityMode(Context context, String mode) {
         prefs(context).edit().putString(KEY_SCREEN_QUALITY_MODE, mode).apply();
+    }
+
+    public static String getStreamCodec(Context context) {
+        return prefs(context).getString(KEY_STREAM_CODEC, CODEC_AUTO);
+    }
+
+    public static void setStreamCodec(Context context, String codec) {
+        prefs(context).edit().putString(KEY_STREAM_CODEC, codec).apply();
+    }
+
+    public static int getH264BitrateKbps(Context context) {
+        return prefs(context).getInt(KEY_H264_BITRATE_KBPS, 4000);
+    }
+
+    public static void setH264BitrateKbps(Context context, int kbps) {
+        prefs(context).edit().putInt(KEY_H264_BITRATE_KBPS, Math.max(500, Math.min(20000, kbps))).apply();
     }
 
     public static boolean isProgressiveSharpness(Context context) {
@@ -460,6 +482,8 @@ public final class AppSettings {
                 .putBoolean(KEY_KEEP_SCREEN_ON, false)
                 .putBoolean(KEY_SHOW_PC_CURSOR, false)
                 .putString(KEY_SCREEN_QUALITY_MODE, QUALITY_AUTO)
+                .putString(KEY_STREAM_CODEC, CODEC_AUTO)
+                .putInt(KEY_H264_BITRATE_KBPS, 4000)
                 .putBoolean(KEY_PROGRESSIVE_SHARPNESS, true)
                 .putBoolean(KEY_SMART_VIEWPORT, true)
                 .putBoolean(KEY_SHOW_PERF_HUD, false)
