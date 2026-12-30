@@ -2292,7 +2292,7 @@ namespace InputHelper {
                                 lastFrameSentMs = nowMs;
 
                                 long tRoiEnc = Environment.TickCount;
-                                int roiQ = Math.Max(68, Math.Min(88, quality));
+                                int roiQ = roiRatio < 0.40 ? Math.Max(78, Math.Min(90, quality)) : Math.Max(70, Math.Min(88, quality));
                                 ImageCodecInfo roiEncoder = GetEncoder(ImageFormat.Jpeg);
                                 EncoderParameters roiParams = GetEncoderParams(roiQ);
                                 cachedJpegStream.SetLength(0);

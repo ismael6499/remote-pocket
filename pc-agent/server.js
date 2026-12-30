@@ -213,6 +213,7 @@ let windowBytesSent = 0;
 let windowDrops = 0;
 let windowSharpSent = 0;
 const MAX_WS_BUFFER_BYTES = 192 * 1024;
+const MAX_WS_BUFFER_SPAN_BYTES = 512 * 1024;
 let cachedMonitorsInfo = { count: 1, active: 0, monitors: [{ index: 0, name: 'Display 1', w: 1920, h: 1080, primary: true }] };
 
 let cachedKeyboardLayout = 'ESP';
@@ -306,7 +307,11 @@ function startAutoAdaptLoop() {
     droppedFramesInWindow = 0;
     maxBufferedInWindow = 0;
 
-    if (drops > 0 || peakBuf > 96 * 1024) {
+    const isSpan = (currentMonitorIndex === -1);
+    const stepDownPeak = isSpan ? 320 * 1024 : 96 * 1024;
+    const healthyPeak = isSpan ? 128 * 1024 : 32 * 1024;
+
+    if (drops > 0 || peakBuf > stepDownPeak) {
       autoHealthyWindows = 0;
       const prevH = autoStreamHeight;
       if (autoStreamHeight > 720) {
@@ -322,7 +327,7 @@ function startAutoAdaptLoop() {
         console.log(`[ScreenStream] Auto quality step DOWN -> ${autoStreamHeight}p q=${autoStreamQuality} (drops=${drops}, peakBuf=${peakBuf})`);
         pushStreamParamsToHelper();
       }
-    } else if (peakBuf < 32 * 1024) {
+    } else if (peakBuf < healthyPeak) {
       autoHealthyWindows++;
       if (autoHealthyWindows >= 3) {
         autoHealthyWindows = 0;
@@ -416,7 +421,8 @@ function startScreenStreamer(fps = currentScreenFps) {
             if (client.readyState === WebSocket.OPEN) {
               const buf = client.bufferedAmount || 0;
               if (buf > maxBufferedInWindow) maxBufferedInWindow = buf;
-              if (buf > MAX_WS_BUFFER_BYTES) {
+              const maxBuf = (currentMonitorIndex === -1) ? MAX_WS_BUFFER_SPAN_BYTES : MAX_WS_BUFFER_BYTES;
+              if (buf > maxBuf) {
                 droppedFramesInWindow++;
                 windowDrops++;
                 continue;
@@ -472,7 +478,8 @@ function startScreenStreamer(fps = currentScreenFps) {
               }
               const buf = client.bufferedAmount || 0;
               if (buf > maxBufferedInWindow) maxBufferedInWindow = buf;
-              if (buf > MAX_WS_BUFFER_BYTES) {
+              const maxBuf = (currentMonitorIndex === -1) ? MAX_WS_BUFFER_SPAN_BYTES : MAX_WS_BUFFER_BYTES;
+              if (buf > maxBuf) {
                 droppedFramesInWindow++;
                 windowDrops++;
                 continue;
@@ -526,7 +533,8 @@ function startScreenStreamer(fps = currentScreenFps) {
             if (client.readyState === WebSocket.OPEN && client.supportsDelta) {
               const buf = client.bufferedAmount || 0;
               if (buf > maxBufferedInWindow) maxBufferedInWindow = buf;
-              if (buf > MAX_WS_BUFFER_BYTES) {
+              const maxBuf = (currentMonitorIndex === -1) ? MAX_WS_BUFFER_SPAN_BYTES : MAX_WS_BUFFER_BYTES;
+              if (buf > maxBuf) {
                 droppedFramesInWindow++;
                 windowDrops++;
                 continue;

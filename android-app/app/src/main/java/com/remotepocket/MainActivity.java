@@ -364,12 +364,16 @@ public class MainActivity extends AppCompatActivity {
     private Bitmap screenCanvasBmp = null;
     private android.graphics.Canvas screenCanvas = null;
     private Bitmap tileDecodeBmp = null;
+    private int lastBaseFrameW = 0;
+    private int lastBaseFrameH = 0;
     private final Object canvasLock = new Object();
     private final BitmapFactory.Options boundsOptions = new BitmapFactory.Options();
     private final BitmapFactory.Options fullDecodeOptions = new BitmapFactory.Options();
     private final BitmapFactory.Options tileDecodeOptions = new BitmapFactory.Options();
     private final android.graphics.Rect roiSrcRect = new android.graphics.Rect();
     private final android.graphics.Rect roiDstRect = new android.graphics.Rect();
+    private final android.graphics.Paint smoothDrawPaint = new android.graphics.Paint(
+            android.graphics.Paint.FILTER_BITMAP_FLAG | android.graphics.Paint.ANTI_ALIAS_FLAG);
 
     private void drainAndDecodeFrames() {
         try {
@@ -416,6 +420,20 @@ public class MainActivity extends AppCompatActivity {
                         runOnUiThread(() -> {
                             synchronized (canvasLock) {
                                 if (screenCanvas != null && screenCanvasBmp != null && !screenCanvasBmp.isRecycled() && !finalTile.isRecycled()) {
+                                    // If base canvas is lower-res than native desktop, upscale it once so 1:1 ROI stays razor sharp!
+                                    if (scrW * (long) scrH <= 4096L * 2160L
+                                            && (screenCanvasBmp.getWidth() < scrW || screenCanvasBmp.getHeight() < scrH)) {
+                                        Bitmap nativeCanvas = Bitmap.createBitmap(scrW, scrH, Bitmap.Config.ARGB_8888);
+                                        android.graphics.Canvas nc = new android.graphics.Canvas(nativeCanvas);
+                                        roiSrcRect.set(0, 0, screenCanvasBmp.getWidth(), screenCanvasBmp.getHeight());
+                                        roiDstRect.set(0, 0, scrW, scrH);
+                                        nc.drawBitmap(screenCanvasBmp, roiSrcRect, roiDstRect, smoothDrawPaint);
+                                        screenCanvasBmp = nativeCanvas;
+                                        screenCanvas = nc;
+                                        if (imgScreenPreview != null) {
+                                            imgScreenPreview.setImageBitmap(screenCanvasBmp);
+                                        }
+                                    }
                                     float sx = screenCanvasBmp.getWidth() / (float) scrW;
                                     float sy = screenCanvasBmp.getHeight() / (float) scrH;
                                     roiSrcRect.set(0, 0, finalTile.getWidth(), finalTile.getHeight());
@@ -424,7 +442,7 @@ public class MainActivity extends AppCompatActivity {
                                             Math.round(roiY * sy),
                                             Math.round((roiX + roiW) * sx),
                                             Math.round((roiY + roiH) * sy));
-                                    screenCanvas.drawBitmap(finalTile, roiSrcRect, roiDstRect, null);
+                                    screenCanvas.drawBitmap(finalTile, roiSrcRect, roiDstRect, smoothDrawPaint);
                                     if (imgScreenPreview != null) {
                                         imgScreenPreview.invalidate();
                                     }
@@ -445,6 +463,8 @@ public class MainActivity extends AppCompatActivity {
                     final int scrH = (packet[10] & 0xFF) | ((packet[11] & 0xFF) << 8);
                     final int dstX = (packet[12] & 0xFF) | ((packet[13] & 0xFF) << 8);
                     final int dstY = (packet[14] & 0xFF) | ((packet[15] & 0xFF) << 8);
+                    final int dstW = (packet[16] & 0xFF) | ((packet[17] & 0xFF) << 8);
+                    final int dstH = (packet[18] & 0xFF) | ((packet[19] & 0xFF) << 8);
                     if (screenCanvasBmp == null || screenCanvasBmp.isRecycled() || screenCanvas == null) {
                         continue; // Wait for next full keyframe
                     }
@@ -469,7 +489,19 @@ public class MainActivity extends AppCompatActivity {
                         runOnUiThread(() -> {
                             synchronized (canvasLock) {
                                 if (screenCanvas != null && screenCanvasBmp != null && !screenCanvasBmp.isRecycled() && !finalTile.isRecycled()) {
-                                    screenCanvas.drawBitmap(finalTile, dstX, dstY, null);
+                                    float sx = (lastBaseFrameW > 0) ? (screenCanvasBmp.getWidth() / (float) lastBaseFrameW) : 1f;
+                                    float sy = (lastBaseFrameH > 0) ? (screenCanvasBmp.getHeight() / (float) lastBaseFrameH) : 1f;
+                                    if (Math.abs(sx - 1f) < 0.01f && Math.abs(sy - 1f) < 0.01f) {
+                                        screenCanvas.drawBitmap(finalTile, dstX, dstY, null);
+                                    } else {
+                                        roiSrcRect.set(0, 0, finalTile.getWidth(), finalTile.getHeight());
+                                        roiDstRect.set(
+                                                Math.round(dstX * sx),
+                                                Math.round(dstY * sy),
+                                                Math.round((dstX + dstW) * sx),
+                                                Math.round((dstY + dstH) * sy));
+                                        screenCanvas.drawBitmap(finalTile, roiSrcRect, roiDstRect, smoothDrawPaint);
+                                    }
                                     if (imgScreenPreview != null) {
                                         imgScreenPreview.invalidate();
                                     }
@@ -497,24 +529,55 @@ public class MainActivity extends AppCompatActivity {
                 boundsOptions.outWidth = 0;
                 boundsOptions.outHeight = 0;
                 BitmapFactory.decodeByteArray(packet, offset, packet.length - offset, boundsOptions);
+                if (boundsOptions.outWidth > 0 && boundsOptions.outHeight > 0) {
+                    lastBaseFrameW = boundsOptions.outWidth;
+                    lastBaseFrameH = boundsOptions.outHeight;
+                }
 
                 Bitmap bmp = null;
                 boolean replacedBitmap = false;
                 synchronized (canvasLock) {
-                    boolean exactMatch = (screenCanvasBmp != null && !screenCanvasBmp.isRecycled()
-                            && boundsOptions.outWidth == screenCanvasBmp.getWidth()
-                            && boundsOptions.outHeight == screenCanvasBmp.getHeight());
-                    fullDecodeOptions.inBitmap = exactMatch ? screenCanvasBmp : null;
-                    try {
-                        bmp = BitmapFactory.decodeByteArray(packet, offset, packet.length - offset, fullDecodeOptions);
-                    } catch (IllegalArgumentException mismatch) {
-                        fullDecodeOptions.inBitmap = null;
-                        bmp = BitmapFactory.decodeByteArray(packet, offset, packet.length - offset, fullDecodeOptions);
-                    }
-                    if (bmp != null && (bmp != screenCanvasBmp || screenCanvas == null)) {
-                        screenCanvasBmp = bmp;
-                        screenCanvas = new android.graphics.Canvas(screenCanvasBmp);
-                        replacedBitmap = true;
+                    boolean isLowResBase = (scrW > 0 && scrH > 0
+                            && boundsOptions.outWidth > 0 && boundsOptions.outHeight > 0
+                            && (boundsOptions.outWidth < scrW || boundsOptions.outHeight < scrH));
+                    boolean hasNativeCanvas = (screenCanvasBmp != null && !screenCanvasBmp.isRecycled()
+                            && screenCanvasBmp.getWidth() == scrW && screenCanvasBmp.getHeight() == scrH);
+                    if (isLowResBase && hasNativeCanvas && AppSettings.isSmartViewport(MainActivity.this)) {
+                        // Decode base keyframe into scratch and blit smoothly onto persistent native 1:1 canvas
+                        boolean tileMatches = (tileDecodeBmp != null && !tileDecodeBmp.isRecycled()
+                                && boundsOptions.outWidth == tileDecodeBmp.getWidth()
+                                && boundsOptions.outHeight == tileDecodeBmp.getHeight());
+                        tileDecodeOptions.inBitmap = tileMatches ? tileDecodeBmp : null;
+                        Bitmap baseSmall = null;
+                        try {
+                            baseSmall = BitmapFactory.decodeByteArray(packet, offset, packet.length - offset, tileDecodeOptions);
+                        } catch (IllegalArgumentException mismatch) {
+                            tileDecodeOptions.inBitmap = null;
+                            baseSmall = BitmapFactory.decodeByteArray(packet, offset, packet.length - offset, tileDecodeOptions);
+                        }
+                        if (baseSmall != null) {
+                            tileDecodeBmp = baseSmall;
+                            roiSrcRect.set(0, 0, baseSmall.getWidth(), baseSmall.getHeight());
+                            roiDstRect.set(0, 0, scrW, scrH);
+                            screenCanvas.drawBitmap(baseSmall, roiSrcRect, roiDstRect, smoothDrawPaint);
+                            bmp = screenCanvasBmp;
+                        }
+                    } else {
+                        boolean exactMatch = (screenCanvasBmp != null && !screenCanvasBmp.isRecycled()
+                                && boundsOptions.outWidth == screenCanvasBmp.getWidth()
+                                && boundsOptions.outHeight == screenCanvasBmp.getHeight());
+                        fullDecodeOptions.inBitmap = exactMatch ? screenCanvasBmp : null;
+                        try {
+                            bmp = BitmapFactory.decodeByteArray(packet, offset, packet.length - offset, fullDecodeOptions);
+                        } catch (IllegalArgumentException mismatch) {
+                            fullDecodeOptions.inBitmap = null;
+                            bmp = BitmapFactory.decodeByteArray(packet, offset, packet.length - offset, fullDecodeOptions);
+                        }
+                        if (bmp != null && (bmp != screenCanvasBmp || screenCanvas == null)) {
+                            screenCanvasBmp = bmp;
+                            screenCanvas = new android.graphics.Canvas(screenCanvasBmp);
+                            replacedBitmap = true;
+                        }
                     }
                 }
                 if (bmp != null) {
