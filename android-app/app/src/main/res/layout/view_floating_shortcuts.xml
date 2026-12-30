@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <!-- Expanded Glassmorphic Floating Shortcuts Strip -->
+    <LinearLayout
+        android:id="@+id/layoutShortcutsExpanded"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:background="@drawable/bg_scroll_slider"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp">
+
+        <!-- Drag Handle & Tap-to-Collapse Button -->
+        <FrameLayout
+            android:id="@+id/shortcutsDragHandle"
+            android:layout_width="24dp"
+            android:layout_height="match_parent"
+            android:clickable="true"
+            android:contentDescription="@string/shortcuts_bar_collapse_desc"
+            android:focusable="true">
+
+            <ImageView
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:layout_gravity="center"
+                android:alpha="0.85"
+                android:contentDescription="@string/shortcuts_bar_collapse_desc"
+                android:src="@drawable/ic_shortcuts_bolt"
+                app:tint="@color/accent_cyan" />
+        </FrameLayout>
+
+        <View
+            android:layout_width="1dp"
+            android:layout_height="16dp"
+            android:layout_marginStart="2dp"
+            android:layout_marginEnd="4dp"
+            android:background="#4494A3B8" />
+
+        <TextView
+            android:id="@+id/btnQuickEsc"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="@string/btn_esc"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="32dp"
+            android:paddingHorizontal="6dp"
+            android:text="@string/quick_key_esc"
+            android:textColor="@color/text_primary"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnQuickCopy"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="@string/btn_copy"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="30dp"
+            android:paddingHorizontal="6dp"
+            android:text="@string/quick_key_copy"
+            android:textColor="@color/accent_cyan"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnQuickPaste"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="@string/btn_paste"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="30dp"
+            android:paddingHorizontal="6dp"
+            android:text="@string/quick_key_paste"
+            android:textColor="@color/accent_emerald"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnQuickUndo"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="@string/btn_undo"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="30dp"
+            android:paddingHorizontal="6dp"
+            android:text="@string/quick_key_undo"
+            android:textColor="@color/accent_amber"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnQuickAltTab"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="@string/btn_alt_tab"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="30dp"
+            android:paddingHorizontal="6dp"
+            android:text="@string/quick_key_alt_tab"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnQuickEnter"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="@string/btn_enter"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="30dp"
+            android:paddingHorizontal="6dp"
+            android:text="@string/quick_key_enter"
+            android:textColor="@color/accent_indigo"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Collapsed Compact Pill -->
+    <FrameLayout
+        android:id="@+id/layoutShortcutsCollapsed"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:background="@drawable/bg_scroll_slider"
+        android:clickable="true"
+        android:contentDescription="@string/shortcuts_bar_expand_desc"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_gravity="center"
+            android:contentDescription="@string/shortcuts_bar_expand_desc"
+            android:src="@drawable/ic_shortcuts_bolt"
+            app:tint="@color/accent_cyan" />
+    </FrameLayout>
+
+</merge>

@@ -292,4 +292,27 @@
     <string name="settings_scroll_coast_progressive">Progressive</string>
     <string name="settings_scroll_coast_constant">Constant</string>
     <string name="settings_scroll_coast_speed">Coast Speed</string>
+    <string name="scroll_slider_axis_desc">Toggle vertical or horizontal scroll axis</string>
+    <string name="scroll_axis_vertical">V</string>
+    <string name="scroll_axis_horizontal">H</string>
+    <string name="settings_scroll_axis_toggle">Show V/H Axis Toggle on Slider</string>
+    <string name="settings_scroll_axis_toggle_desc">Quickly switch the floating scroll slider between vertical and horizontal scrolling.</string>
+
+    <!-- Floating Quick Shortcuts Bar -->
+    <string name="shortcuts_bar_collapse_desc">Hide quick shortcuts (hold to move)</string>
+    <string name="shortcuts_bar_expand_desc">Show quick shortcuts (hold to move)</string>
+    <string name="quick_key_esc">Esc</string>
+    <string name="quick_key_copy">C</string>
+    <string name="quick_key_paste">V</string>
+    <string name="quick_key_undo">Z</string>
+    <string name="quick_key_alt_tab">⇄</string>
+    <string name="quick_key_enter">↵</string>
+    <string name="settings_show_shortcuts_bar">Floating Quick Shortcuts Bar</string>
+    <string name="settings_show_shortcuts_bar_desc">Collapsible bar with Esc, Ctrl+C/V/Z, Alt+Tab, and Enter.</string>
+
+    <!-- Auto Clipboard Sync Banner -->
+    <string name="settings_auto_clipboard_sync">Auto-Sync PC Clipboard Banner</string>
+    <string name="settings_auto_clipboard_sync_desc">Show a quick copy chip when you copy text on the PC.</string>
+    <string name="clipboard_banner_title">PC copied: %1$s</string>
+    <string name="toast_pc_clipboard_copied">Copied to phone clipboard</string>
 </resources>

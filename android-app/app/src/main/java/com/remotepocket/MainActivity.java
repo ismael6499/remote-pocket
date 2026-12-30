@@ -57,6 +57,7 @@ import com.remotepocket.network.UpdateManager;
 import com.remotepocket.network.WebSocketManager;
 import com.remotepocket.ui.DeviceManagerDialog;
 import com.remotepocket.ui.FloatingScrollBarView;
+import com.remotepocket.ui.FloatingShortcutsBarView;
 import com.remotepocket.ui.LogViewerDialog;
 import com.remotepocket.ui.PcKeyboardDialog;
 import com.remotepocket.ui.SystemSheet;
@@ -95,6 +96,18 @@ public class MainActivity extends AppCompatActivity {
     private ImageView imgScreenPreview;
     private TouchpadView touchpadView;
     private FloatingScrollBarView floatingScrollBar;
+    private FloatingShortcutsBarView floatingShortcutsBar;
+    private LinearLayout layoutClipboardBanner;
+    private TextView txtClipboardPreview;
+    private String pendingPcClipboardText = "";
+    private final Runnable hideClipboardBannerRunnable = () -> {
+        if (layoutClipboardBanner != null) {
+            layoutClipboardBanner.animate().alpha(0f).setDuration(220).withEndAction(() -> {
+                layoutClipboardBanner.setVisibility(View.GONE);
+                layoutClipboardBanner.setAlpha(1f);
+            }).start();
+        }
+    };
     private Button btnDoubleClick, btnScrollUp, btnScrollDown;
     private Button tabTrackpad, tabScreen;
     private LinearLayout layoutTypingInput;
@@ -276,6 +289,9 @@ public class MainActivity extends AppCompatActivity {
         imgScreenPreview = findViewById(R.id.imgScreenPreview);
         touchpadView = findViewById(R.id.touchpadView);
         floatingScrollBar = findViewById(R.id.floatingScrollBar);
+        floatingShortcutsBar = findViewById(R.id.floatingShortcutsBar);
+        layoutClipboardBanner = findViewById(R.id.layoutClipboardBanner);
+        txtClipboardPreview = findViewById(R.id.txtClipboardPreview);
         btnDoubleClick = findViewById(R.id.btnDoubleClick);
         btnScrollUp = findViewById(R.id.btnScrollUp);
         btnScrollDown = findViewById(R.id.btnScrollDown);
@@ -309,9 +325,16 @@ public class MainActivity extends AppCompatActivity {
     private final java.util.concurrent.ExecutorService frameDecoderExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.atomic.AtomicReference<byte[]> latestFrameRef = new java.util.concurrent.atomic.AtomicReference<>();
     private final java.util.concurrent.atomic.AtomicBoolean isDecodingFrame = new java.util.concurrent.atomic.AtomicBoolean(false);
+    // Double-buffered Bitmap pool (eliminates per-frame GC thrash!)
+    private final Bitmap[] frameBitmapPool = new Bitmap[2];
+    private int framePoolIdx = 0;
+    private final BitmapFactory.Options decodeOptions = new BitmapFactory.Options();
 
     private void drainAndDecodeFrames() {
         try {
+            decodeOptions.inMutable = true;
+            decodeOptions.inSampleSize = 1;
+            decodeOptions.inPreferredConfig = Bitmap.Config.ARGB_8888;
             byte[] jpegData;
             while ((jpegData = latestFrameRef.getAndSet(null)) != null) {
                 if (!isScreenMode) break;
@@ -325,15 +348,31 @@ public class MainActivity extends AppCompatActivity {
                     offset = 12;
                 }
 
-                Bitmap bmp = BitmapFactory.decodeByteArray(jpegData, offset, jpegData.length - offset);
+                int nextSlot = (framePoolIdx + 1) & 1;
+                Bitmap candidate = frameBitmapPool[nextSlot];
+                decodeOptions.inBitmap = (candidate != null && !candidate.isRecycled()) ? candidate : null;
+                Bitmap bmp = null;
+                try {
+                    bmp = BitmapFactory.decodeByteArray(jpegData, offset, jpegData.length - offset, decodeOptions);
+                } catch (IllegalArgumentException mismatch) {
+                    decodeOptions.inBitmap = null;
+                    bmp = BitmapFactory.decodeByteArray(jpegData, offset, jpegData.length - offset, decodeOptions);
+                }
                 if (bmp != null) {
+                    frameBitmapPool[nextSlot] = bmp;
+                    framePoolIdx = nextSlot;
+                    final Bitmap finalBmp = bmp;
                     final int finalCurX = curX;
                     final int finalCurY = curY;
                     final int finalScrW = scrW;
                     final int finalScrH = scrH;
                     runOnUiThread(() -> {
-                        imgScreenPreview.setImageBitmap(bmp);
-                        touchpadView.updateServerCursorPosition(finalCurX, finalCurY, finalScrW, finalScrH);
+                        if (imgScreenPreview != null && !finalBmp.isRecycled()) {
+                            imgScreenPreview.setImageBitmap(finalBmp);
+                        }
+                        if (touchpadView != null) {
+                            touchpadView.updateServerCursorPosition(finalCurX, finalCurY, finalScrW, finalScrH);
+                        }
                     });
                 }
             }
@@ -352,10 +391,14 @@ public class MainActivity extends AppCompatActivity {
         if (floatingScrollBar != null) {
             floatingScrollBar.setWebSocketManager(webSocketManager);
         }
-        if (containerMain != null && floatingScrollBar != null) {
+        if (floatingShortcutsBar != null) {
+            floatingShortcutsBar.setWebSocketManager(webSocketManager);
+        }
+        if (containerMain != null) {
             containerMain.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
                 if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
-                    floatingScrollBar.clampToParent();
+                    if (floatingScrollBar != null) floatingScrollBar.clampToParent();
+                    if (floatingShortcutsBar != null) floatingShortcutsBar.clampToParent();
                 }
             });
         }
@@ -426,6 +469,20 @@ public class MainActivity extends AppCompatActivity {
             public void onClipboardContent(String text) {
                 if (activeTextHistoryDialog != null && activeTextHistoryDialog.isShowing()) {
                     activeTextHistoryDialog.setPcClipboardText(text);
+                }
+            }
+
+            @Override
+            public void onClipboardChanged(String preview, String text) {
+                if (!AppSettings.isAutoClipboardSync(MainActivity.this) || text == null || text.isEmpty()) return;
+                pendingPcClipboardText = text;
+                if (layoutClipboardBanner != null && txtClipboardPreview != null) {
+                    String displayPreview = (preview != null && !preview.isEmpty()) ? preview : text;
+                    txtClipboardPreview.setText(getString(R.string.clipboard_banner_title, displayPreview));
+                    handler.removeCallbacks(hideClipboardBannerRunnable);
+                    layoutClipboardBanner.setAlpha(1f);
+                    layoutClipboardBanner.setVisibility(View.VISIBLE);
+                    handler.postDelayed(hideClipboardBannerRunnable, 6500L);
                 }
             }
 
@@ -724,6 +781,30 @@ public class MainActivity extends AppCompatActivity {
             btnExitFullscreen.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 exitFullscreen();
+            });
+        }
+
+        View btnCopyBanner = findViewById(R.id.btnCopyClipboardBanner);
+        if (btnCopyBanner != null) {
+            btnCopyBanner.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if (pendingPcClipboardText != null && !pendingPcClipboardText.isEmpty()) {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("PC Clipboard", pendingPcClipboardText));
+                    }
+                    Toast.makeText(this, R.string.toast_pc_clipboard_copied, Toast.LENGTH_SHORT).show();
+                }
+                handler.removeCallbacks(hideClipboardBannerRunnable);
+                if (layoutClipboardBanner != null) layoutClipboardBanner.setVisibility(View.GONE);
+            });
+        }
+        View btnDismissBanner = findViewById(R.id.btnDismissClipboardBanner);
+        if (btnDismissBanner != null) {
+            btnDismissBanner.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                handler.removeCallbacks(hideClipboardBannerRunnable);
+                if (layoutClipboardBanner != null) layoutClipboardBanner.setVisibility(View.GONE);
             });
         }
 
@@ -1476,6 +1557,9 @@ public class MainActivity extends AppCompatActivity {
         if (floatingScrollBar != null) {
             floatingScrollBar.setLandscapeMode(true);
         }
+        if (floatingShortcutsBar != null) {
+            floatingShortcutsBar.setLandscapeMode(true);
+        }
         updateScrollControlsVisibility();
     }
 
@@ -1543,6 +1627,9 @@ public class MainActivity extends AppCompatActivity {
         }
         if (floatingScrollBar != null) {
             floatingScrollBar.setLandscapeMode(false);
+        }
+        if (floatingShortcutsBar != null) {
+            floatingShortcutsBar.setLandscapeMode(false);
         }
         updateScrollControlsVisibility();
     }
@@ -1632,6 +1719,10 @@ public class MainActivity extends AppCompatActivity {
             floatingScrollBar.setLandscapeMode(isFullscreen);
             floatingScrollBar.applySettings();
         }
+        if (floatingShortcutsBar != null) {
+            floatingShortcutsBar.setLandscapeMode(isFullscreen);
+            floatingShortcutsBar.applySettings();
+        }
         updateScrollControlsVisibility();
     }
 
@@ -1655,6 +1746,9 @@ public class MainActivity extends AppCompatActivity {
         }
         if (floatingScrollBar != null) {
             floatingScrollBar.showIfNeeded(showSlider);
+        }
+        if (floatingShortcutsBar != null) {
+            floatingShortcutsBar.showIfNeeded(AppSettings.isShowShortcutsBar(this));
         }
     }
 
@@ -2248,8 +2342,12 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        handler.removeCallbacks(hideClipboardBannerRunnable);
         if (floatingScrollBar != null) {
             floatingScrollBar.cleanup();
+        }
+        if (floatingShortcutsBar != null) {
+            floatingShortcutsBar.cleanup();
         }
         keyRepeatHandler.removeCallbacksAndMessages(null);
         udpDiscovery.stop();
@@ -2257,5 +2355,11 @@ public class MainActivity extends AppCompatActivity {
         try {
             frameDecoderExecutor.shutdown();
         } catch (Exception ignored) {}
+        for (int i = 0; i < frameBitmapPool.length; i++) {
+            if (frameBitmapPool[i] != null && !frameBitmapPool[i].isRecycled()) {
+                frameBitmapPool[i].recycle();
+            }
+            frameBitmapPool[i] = null;
+        }
     }
 }

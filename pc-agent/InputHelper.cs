@@ -174,12 +174,29 @@ namespace InputHelper {
         [DllImport("user32.dll")]
         private static extern IntPtr LoadCursor(IntPtr hInstance, int lpCursorName);
 
+        [DllImport("user32.dll")]
+        private static extern uint GetClipboardSequenceNumber();
+
+        private const uint MOUSEEVENTF_HWHEEL = 0x01000;
+
         private static Dictionary<IntPtr, string> standardCursorMap = null;
         private static ImageCodecInfo cachedJpegEncoder = null;
+        private static EncoderParameters cachedEncParams = null;
+        private static int cachedEncQuality = -1;
+        private static Bitmap cachedSrcBmp = null;
+        private static int cachedSrcW = 0, cachedSrcH = 0;
+        private static Bitmap cachedDestBmp = null;
+        private static int cachedDestW = 0, cachedDestH = 0;
+        private static MemoryStream cachedJpegStream = new MemoryStream(256 * 1024);
+        private static ulong lastFrameHash = 0;
+        private static long lastFrameSentMs = 0;
+        private static int lastHashW = 0, lastHashH = 0, lastHashQuality = 0;
+        private static volatile bool forceNextFrame = true;
         private static volatile bool showCursorInFrame = false;
         private static volatile int streamTargetHeight = 720;
         private static volatile int streamQuality = 75;
         private static string lastEmittedCursorShape = "";
+        private static readonly object stdoutBinLock = new object();
 
         private static void InitCursorShapeMap() {
             if (standardCursorMap != null) return;
@@ -482,7 +499,8 @@ namespace InputHelper {
                 return;
             }
 
-            if (args.Length > 0 && args[0] == "--stream") {
+            if (args.Length > 0 && (args[0] == "--stream" || args[0] == "--stream-bin")) {
+                bool binaryMode = (args[0] == "--stream-bin");
                 int fps = 30;
                 int quality = 72;
                 int height = 720;
@@ -497,7 +515,11 @@ namespace InputHelper {
                 streamQuality = Math.Max(10, Math.Min(100, quality));
                 streamTargetHeight = Math.Max(360, Math.Min(1080, height));
                 SetSelectedMonitor(mon);
-                RunStreamLoop(fps, streamQuality, streamTargetHeight);
+                if (binaryMode) {
+                    RunBinaryStreamLoop(fps, streamQuality, streamTargetHeight);
+                } else {
+                    RunStreamLoop(fps, streamQuality, streamTargetHeight);
+                }
                 return;
             }
 
@@ -593,24 +615,28 @@ namespace InputHelper {
                             int newQ;
                             if (int.TryParse(line.Substring(8).Trim(), out newQ) && newQ > 0) {
                                 streamQuality = Math.Max(10, Math.Min(100, newQ));
+                                forceNextFrame = true;
                             }
                         }
                         if (line.StartsWith("height ", StringComparison.OrdinalIgnoreCase)) {
                             int newH;
                             if (int.TryParse(line.Substring(7).Trim(), out newH) && newH > 0) {
                                 streamTargetHeight = Math.Max(360, Math.Min(1080, newH));
+                                forceNextFrame = true;
                             }
                         }
                         if (line.StartsWith("cursor ", StringComparison.OrdinalIgnoreCase)) {
                             int showCur;
                             if (int.TryParse(line.Substring(7).Trim(), out showCur)) {
                                 showCursorInFrame = (showCur != 0);
+                                forceNextFrame = true;
                             }
                         }
                         if (line.StartsWith("monitor ", StringComparison.OrdinalIgnoreCase)) {
                             int newMon;
                             if (int.TryParse(line.Substring(8).Trim(), out newMon)) {
                                 SetSelectedMonitor(newMon);
+                                forceNextFrame = true;
                             }
                         }
                     }
@@ -633,6 +659,167 @@ namespace InputHelper {
                     Console.WriteLine("FRAME:" + cx + "," + cy + "," + sw + "," + sh + ":" + Convert.ToBase64String(jpeg));
                 } catch (Exception ex) {
                     Console.WriteLine("ERR " + ex.Message);
+                }
+                long elapsed = Environment.TickCount - start;
+                int sleepMs = (int)(intervalMs - elapsed);
+                if (sleepMs > 0) {
+                    Thread.Sleep(sleepMs);
+                }
+            }
+        }
+
+        private static void WriteUInt16LE(byte[] buf, int offset, int val) {
+            int clamped = val < 0 ? 0 : (val > 65535 ? 65535 : val);
+            buf[offset] = (byte)(clamped & 0xFF);
+            buf[offset + 1] = (byte)((clamped >> 8) & 0xFF);
+        }
+
+        private static void WriteInt32LE(byte[] buf, int offset, int val) {
+            buf[offset] = (byte)(val & 0xFF);
+            buf[offset + 1] = (byte)((val >> 8) & 0xFF);
+            buf[offset + 2] = (byte)((val >> 16) & 0xFF);
+            buf[offset + 3] = (byte)((val >> 24) & 0xFF);
+        }
+
+        private static void RunBinaryStreamLoop(int fps, int quality, int targetHeight) {
+            if (fps <= 0) fps = 30;
+            int intervalMs = Math.Max(16, 1000 / fps);
+            streamQuality = Math.Max(10, Math.Min(100, quality));
+            streamTargetHeight = Math.Max(360, Math.Min(1080, targetHeight));
+            InitCursorShapeMap();
+            lastEmittedCursorShape = "";
+            forceNextFrame = true;
+
+            Stream rawOut = Console.OpenStandardOutput();
+            byte[] frameHeader = new byte[16];
+            frameHeader[0] = (byte)'R';
+            frameHeader[1] = (byte)'P';
+            frameHeader[2] = (byte)'B';
+            frameHeader[3] = (byte)'1';
+
+            uint lastClipSeq = 0;
+            try { lastClipSeq = GetClipboardSequenceNumber(); } catch { }
+            long lastClipCheckMs = Environment.TickCount;
+
+            bool running = true;
+            Thread inputThread = new Thread(() => {
+                try {
+                    string line;
+                    while ((line = Console.ReadLine()) != null) {
+                        line = line.Trim();
+                        if (line.Equals("stop", StringComparison.OrdinalIgnoreCase) ||
+                            line.Equals("exit", StringComparison.OrdinalIgnoreCase) ||
+                            line.Equals("quit", StringComparison.OrdinalIgnoreCase)) {
+                            running = false;
+                            break;
+                        }
+                        if (line.StartsWith("fps ", StringComparison.OrdinalIgnoreCase)) {
+                            int newFps;
+                            if (int.TryParse(line.Substring(4).Trim(), out newFps) && newFps > 0) {
+                                fps = Math.Max(1, Math.Min(60, newFps));
+                                intervalMs = Math.Max(16, 1000 / fps);
+                            }
+                        } else if (line.StartsWith("quality ", StringComparison.OrdinalIgnoreCase)) {
+                            int newQ;
+                            if (int.TryParse(line.Substring(8).Trim(), out newQ) && newQ > 0) {
+                                streamQuality = Math.Max(10, Math.Min(100, newQ));
+                                forceNextFrame = true;
+                            }
+                        } else if (line.StartsWith("height ", StringComparison.OrdinalIgnoreCase)) {
+                            int newH;
+                            if (int.TryParse(line.Substring(7).Trim(), out newH) && newH > 0) {
+                                streamTargetHeight = Math.Max(360, Math.Min(1080, newH));
+                                forceNextFrame = true;
+                            }
+                        } else if (line.StartsWith("cursor ", StringComparison.OrdinalIgnoreCase)) {
+                            int showCur;
+                            if (int.TryParse(line.Substring(7).Trim(), out showCur)) {
+                                showCursorInFrame = (showCur != 0);
+                                forceNextFrame = true;
+                            }
+                        } else if (line.StartsWith("monitor ", StringComparison.OrdinalIgnoreCase)) {
+                            int newMon;
+                            if (int.TryParse(line.Substring(8).Trim(), out newMon)) {
+                                SetSelectedMonitor(newMon);
+                                forceNextFrame = true;
+                            }
+                        } else if (line.Equals("force", StringComparison.OrdinalIgnoreCase)) {
+                            forceNextFrame = true;
+                        }
+                    }
+                } catch { }
+                running = false;
+            });
+            inputThread.IsBackground = true;
+            inputThread.Start();
+
+            while (running) {
+                long start = Environment.TickCount;
+                try {
+                    // Check clipboard sequence counter (~600ms, zero-cost syscall when unchanged)
+                    if (start - lastClipCheckMs >= 600) {
+                        lastClipCheckMs = start;
+                        try {
+                            uint seq = GetClipboardSequenceNumber();
+                            if (seq != lastClipSeq) {
+                                lastClipSeq = seq;
+                                string clipText = GetClipboardText();
+                                if (!string.IsNullOrEmpty(clipText)) {
+                                    if (clipText.Length > 16384) clipText = clipText.Substring(0, 16384);
+                                    byte[] utf8 = Encoding.UTF8.GetBytes(clipText);
+                                    byte[] clipHdr = new byte[8];
+                                    clipHdr[0] = (byte)'R';
+                                    clipHdr[1] = (byte)'P';
+                                    clipHdr[2] = (byte)'C';
+                                    clipHdr[3] = (byte)'L';
+                                    WriteInt32LE(clipHdr, 4, utf8.Length);
+                                    lock (stdoutBinLock) {
+                                        rawOut.Write(clipHdr, 0, clipHdr.Length);
+                                        rawOut.Write(utf8, 0, utf8.Length);
+                                        rawOut.Flush();
+                                    }
+                                }
+                            }
+                        } catch { }
+                    }
+
+                    int cx, cy, sw, sh;
+                    string shape;
+                    int jpegLen;
+                    bool skipped;
+                    byte[] jpegBuf = CaptureScreenJpegPooled(streamQuality, streamTargetHeight, out cx, out cy, out sw, out sh, out shape, out jpegLen, out skipped);
+
+                    if (!string.IsNullOrEmpty(shape) && shape != lastEmittedCursorShape) {
+                        lastEmittedCursorShape = shape;
+                        byte[] shapeBytes = Encoding.UTF8.GetBytes(shape);
+                        int slen = Math.Min(255, shapeBytes.Length);
+                        byte[] shapeHdr = new byte[5];
+                        shapeHdr[0] = (byte)'R';
+                        shapeHdr[1] = (byte)'P';
+                        shapeHdr[2] = (byte)'C';
+                        shapeHdr[3] = (byte)'S';
+                        shapeHdr[4] = (byte)slen;
+                        lock (stdoutBinLock) {
+                            rawOut.Write(shapeHdr, 0, shapeHdr.Length);
+                            rawOut.Write(shapeBytes, 0, slen);
+                            rawOut.Flush();
+                        }
+                    }
+
+                    if (!skipped && jpegBuf != null && jpegLen > 0) {
+                        WriteInt32LE(frameHeader, 4, jpegLen);
+                        WriteUInt16LE(frameHeader, 8, cx);
+                        WriteUInt16LE(frameHeader, 10, cy);
+                        WriteUInt16LE(frameHeader, 12, sw);
+                        WriteUInt16LE(frameHeader, 14, sh);
+                        lock (stdoutBinLock) {
+                            rawOut.Write(frameHeader, 0, frameHeader.Length);
+                            rawOut.Write(jpegBuf, 0, jpegLen);
+                            rawOut.Flush();
+                        }
+                    }
+                } catch (Exception ex) {
+                    try { Console.Error.WriteLine("[InputHelper Stream] " + ex.Message); } catch { }
                 }
                 long elapsed = Environment.TickCount - start;
                 int sleepMs = (int)(intervalMs - elapsed);
@@ -683,6 +870,11 @@ namespace InputHelper {
                 case "s":
                 case "scroll":
                     MouseScroll(rest);
+                    Console.WriteLine("OK");
+                    break;
+                case "sh":
+                case "hscroll":
+                    MouseHorizontalScroll(rest);
                     Console.WriteLine("OK");
                     break;
                 case "t":
@@ -1228,6 +1420,30 @@ namespace InputHelper {
             }
         }
 
+        private static void MouseHorizontalScroll(string delta) {
+            int d;
+            if (int.TryParse(delta, out d)) {
+                INPUT[] inputs = new INPUT[1];
+                inputs[0] = new INPUT {
+                    type = INPUT_MOUSE,
+                    data = new INPUTDATA {
+                        mi = new MOUSEINPUT {
+                            dx = 0,
+                            dy = 0,
+                            mouseData = (uint)d,
+                            dwFlags = MOUSEEVENTF_HWHEEL,
+                            time = 0,
+                            dwExtraInfo = IntPtr.Zero
+                        }
+                    }
+                };
+                uint sent = SafeSendInput(1, inputs, Marshal.SizeOf(typeof(INPUT)), "mouse_hscroll");
+                if (sent == 0) {
+                    mouse_event(MOUSEEVENTF_HWHEEL, 0, 0, (uint)d, UIntPtr.Zero);
+                }
+            }
+        }
+
         private static void TypeText(string text) {
             if (string.IsNullOrEmpty(text)) return;
             if (text.Length > 25 || text.Contains("\n") || text.Contains("\r")) {
@@ -1718,6 +1934,188 @@ namespace InputHelper {
                     currentThreadDesktop = hdesk;
                 }
             } catch { }
+        }
+
+        private static EncoderParameters GetEncoderParams(int quality) {
+            int q = Math.Max(10, Math.Min(100, quality));
+            if (cachedEncParams == null || cachedEncQuality != q) {
+                if (cachedEncParams != null) {
+                    try { cachedEncParams.Dispose(); } catch { }
+                }
+                cachedEncParams = new EncoderParameters(1);
+                cachedEncParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)q);
+                cachedEncQuality = q;
+            }
+            return cachedEncParams;
+        }
+
+        private static ulong ComputeFastFrameHash(Bitmap bmp) {
+            int w = bmp.Width;
+            int h = bmp.Height;
+            Rectangle rect = new Rectangle(0, 0, w, h);
+            BitmapData data = bmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            try {
+                int stride = data.Stride;
+                IntPtr scan0 = data.Scan0;
+                ulong hash = 14695981039346656037UL;
+                int rowStep = Math.Max(1, h / 24);
+                int colStep = Math.Max(3, (w / 32) * 3);
+                byte[] rowBuf = new byte[stride];
+                for (int y = 0; y < h; y += rowStep) {
+                    Marshal.Copy(IntPtr.Add(scan0, y * stride), rowBuf, 0, stride);
+                    for (int x = 0; x < w * 3; x += colStep) {
+                        hash ^= rowBuf[x];
+                        hash *= 1099511628211UL;
+                        hash ^= rowBuf[x + 1];
+                        hash *= 1099511628211UL;
+                        hash ^= rowBuf[x + 2];
+                        hash *= 1099511628211UL;
+                    }
+                }
+                return hash;
+            } finally {
+                bmp.UnlockBits(data);
+            }
+        }
+
+        // Pooled binary-stream capture: reuses Bitmaps/MemoryStream/EncoderParameters and skips static frames
+        public static byte[] CaptureScreenJpegPooled(int quality, int targetHeight, out int curX, out int curY, out int scrW, out int scrH, out string cursorShape, out int jpegLen, out bool skipped) {
+            EnsureDesktopAccess();
+            cursorShape = "arrow";
+            jpegLen = 0;
+            skipped = false;
+
+            int monX, monY, srcW, srcH;
+            GetSelectedMonitorBounds(out monX, out monY, out srcW, out srcH);
+            if (srcW <= 0 || srcH <= 0) {
+                srcW = GetSystemMetrics(0);
+                srcH = GetSystemMetrics(1);
+                monX = 0;
+                monY = 0;
+            }
+            if (srcW <= 0) srcW = 1920;
+            if (srcH <= 0) srcH = 1080;
+            scrW = srcW;
+            scrH = srcH;
+
+            POINT pt;
+            if (GetCursorPos(out pt)) {
+                if (pt.X >= monX && pt.X < monX + srcW && pt.Y >= monY && pt.Y < monY + srcH) {
+                    curX = pt.X - monX;
+                    curY = pt.Y - monY;
+                } else {
+                    curX = -1;
+                    curY = -1;
+                }
+            } else {
+                curX = srcW / 2;
+                curY = srcH / 2;
+            }
+
+            int destH = targetHeight > 0 ? targetHeight : srcH;
+            if (destH > srcH) destH = srcH;
+            int destW = (int)Math.Round((double)srcW * destH / srcH);
+            if (destW % 2 != 0) destW++;
+
+            try {
+                IntPtr hSrcDC = GetDC(IntPtr.Zero);
+                bool isCreatedDC = false;
+                if (hSrcDC == IntPtr.Zero) {
+                    hSrcDC = CreateDC("DISPLAY", null, null, IntPtr.Zero);
+                    isCreatedDC = true;
+                }
+                if (hSrcDC == IntPtr.Zero) throw new Exception("Unable to acquire display device context.");
+
+                try {
+                    if (cachedSrcBmp == null || cachedSrcW != srcW || cachedSrcH != srcH) {
+                        if (cachedSrcBmp != null) { try { cachedSrcBmp.Dispose(); } catch { } }
+                        cachedSrcBmp = new Bitmap(srcW, srcH, PixelFormat.Format24bppRgb);
+                        cachedSrcW = srcW;
+                        cachedSrcH = srcH;
+                        forceNextFrame = true;
+                    }
+
+                    using (Graphics gSrc = Graphics.FromImage(cachedSrcBmp)) {
+                        IntPtr hDestDC = gSrc.GetHdc();
+                        try {
+                            BitBlt(hDestDC, 0, 0, srcW, srcH, hSrcDC, monX, monY, SRCCOPY | CAPTUREBLT);
+                            try {
+                                CURSORINFO pci;
+                                pci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+                                if (GetCursorInfo(out pci) && pci.flags == CURSOR_SHOWING && pci.hCursor != IntPtr.Zero) {
+                                    cursorShape = DetectCursorShape(pci.hCursor);
+                                    if (showCursorInFrame) {
+                                        ICONINFO ii;
+                                        if (GetIconInfo(pci.hCursor, out ii)) {
+                                            int drawX = pci.ptScreenPos.X - monX - ii.xHotspot;
+                                            int drawY = pci.ptScreenPos.Y - monY - ii.yHotspot;
+                                            DrawIconEx(hDestDC, drawX, drawY, pci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003);
+                                            if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+                                            if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
+                                        } else {
+                                            DrawIconEx(hDestDC, pci.ptScreenPos.X - monX, pci.ptScreenPos.Y - monY, pci.hCursor, 0, 0, 0, IntPtr.Zero, 0x0003);
+                                        }
+                                    }
+                                }
+                            } catch { }
+                        } finally {
+                            gSrc.ReleaseHdc(hDestDC);
+                        }
+                    }
+
+                    // Fast static-frame skip (keeps 1.2s keepalive so client stays fresh)
+                    long nowMs = Environment.TickCount;
+                    ulong frameHash = ComputeFastFrameHash(cachedSrcBmp);
+                    if (!forceNextFrame
+                        && frameHash == lastFrameHash
+                        && destW == lastHashW
+                        && destH == lastHashH
+                        && quality == lastHashQuality
+                        && (nowMs - lastFrameSentMs) < 1200) {
+                        skipped = true;
+                        return null;
+                    }
+                    lastFrameHash = frameHash;
+                    lastFrameSentMs = nowMs;
+                    lastHashW = destW;
+                    lastHashH = destH;
+                    lastHashQuality = quality;
+                    forceNextFrame = false;
+
+                    ImageCodecInfo jpgEncoder = GetEncoder(ImageFormat.Jpeg);
+                    EncoderParameters encParams = GetEncoderParams(quality);
+                    cachedJpegStream.SetLength(0);
+
+                    if (destW == srcW && destH == srcH) {
+                        cachedSrcBmp.Save(cachedJpegStream, jpgEncoder, encParams);
+                    } else {
+                        if (cachedDestBmp == null || cachedDestW != destW || cachedDestH != destH) {
+                            if (cachedDestBmp != null) { try { cachedDestBmp.Dispose(); } catch { } }
+                            cachedDestBmp = new Bitmap(destW, destH, PixelFormat.Format24bppRgb);
+                            cachedDestW = destW;
+                            cachedDestH = destH;
+                        }
+                        using (Graphics gDest = Graphics.FromImage(cachedDestBmp)) {
+                            gDest.InterpolationMode = InterpolationMode.Bilinear;
+                            gDest.PixelOffsetMode = PixelOffsetMode.HighSpeed;
+                            gDest.CompositingQuality = CompositingQuality.HighSpeed;
+                            gDest.SmoothingMode = SmoothingMode.HighSpeed;
+                            gDest.DrawImage(cachedSrcBmp, 0, 0, destW, destH);
+                        }
+                        cachedDestBmp.Save(cachedJpegStream, jpgEncoder, encParams);
+                    }
+
+                    jpegLen = (int)cachedJpegStream.Length;
+                    return cachedJpegStream.GetBuffer();
+                } finally {
+                    if (isCreatedDC) DeleteDC(hSrcDC);
+                    else ReleaseDC(IntPtr.Zero, hSrcDC);
+                }
+            } catch (Exception) {
+                byte[] fallback = CaptureScreenJpeg(quality, targetHeight, out curX, out curY, out scrW, out scrH, out cursorShape);
+                jpegLen = fallback != null ? fallback.Length : 0;
+                return fallback;
+            }
         }
 
         // ==========================================

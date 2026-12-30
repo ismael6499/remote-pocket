@@ -82,6 +82,21 @@
             android:layout_marginBottom="2dp"
             android:background="#4494A3B8" />
 
+        <!-- Compact V / H Axis Toggle Pill -->
+        <TextView
+            android:id="@+id/btnScrollAxisToggle"
+            android:layout_width="match_parent"
+            android:layout_height="20dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="@string/scroll_slider_axis_desc"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/scroll_axis_vertical"
+            android:textColor="@color/accent_cyan"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
         <!-- Continuous Scroll Track Area -->
         <FrameLayout
             android:id="@+id/scrollTrackArea"

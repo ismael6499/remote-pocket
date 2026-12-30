@@ -203,6 +203,8 @@ let droppedFramesInWindow = 0;
 let maxBufferedInWindow = 0;
 let autoAdaptTimer = null;
 let lastCursorShape = 'arrow';
+let lastPhoneSentClipboard = '';
+let lastBroadcastClipboard = '';
 const MAX_WS_BUFFER_BYTES = 192 * 1024;
 let cachedMonitorsInfo = { count: 1, active: 0, monitors: [{ index: 0, name: 'Display 1', w: 1920, h: 1080, primary: true }] };
 
@@ -358,23 +360,66 @@ function startScreenStreamer(fps = currentScreenFps) {
   const targetFps = Math.max(1, Math.min(60, fps));
   const { height, quality } = getEffectiveStreamParams();
   lastCursorShape = '';
-  console.log(`[ScreenStream] Starting on-demand screen stream (Monitor ${currentMonitorIndex}, ${targetFps} FPS, mode=${screenQualityMode}, ${height}p, ${quality}% quality, showCursor=${showPcCursor})...`);
+  console.log(`[ScreenStream] Starting binary stream (Monitor ${currentMonitorIndex}, ${targetFps} FPS, mode=${screenQualityMode}, ${height}p, ${quality}% quality, showCursor=${showPcCursor})...`);
   try {
-    screenStreamProcess = spawn(INPUT_HELPER_PATH, ['--stream', String(targetFps), String(quality), String(height), String(currentMonitorIndex), showPcCursor ? '1' : '0'], {
+    screenStreamProcess = spawn(INPUT_HELPER_PATH, ['--stream-bin', String(targetFps), String(quality), String(height), String(currentMonitorIndex), showPcCursor ? '1' : '0'], {
       stdio: ['pipe', 'pipe', 'ignore']
     });
     startAutoAdaptLoop();
 
-    let buffer = '';
+    let rxBuf = Buffer.alloc(0);
     screenStreamProcess.stdout.on('data', (chunk) => {
-      buffer += chunk.toString();
-      const lines = buffer.split('\n');
-      buffer = lines.pop(); // keep remainder
+      rxBuf = rxBuf.length === 0 ? chunk : Buffer.concat([rxBuf, chunk]);
 
-      for (let line of lines) {
-        line = line.trim();
-        if (line.startsWith('CURSOR_SHAPE:')) {
-          const shape = line.substring(13).trim() || 'arrow';
+      while (rxBuf.length >= 4) {
+        const m0 = rxBuf[0], m1 = rxBuf[1], m2 = rxBuf[2], m3 = rxBuf[3];
+
+        // 'RPB1' binary JPEG frame packet: [4B magic][4B jpegLen][2B cx][2B cy][2B sw][2B sh][jpeg]
+        if (m0 === 0x52 && m1 === 0x50 && m2 === 0x42 && m3 === 0x31) {
+          if (rxBuf.length < 16) break;
+          const jpegLen = rxBuf.readUInt32LE(4);
+          if (jpegLen <= 0 || jpegLen > 20 * 1024 * 1024) {
+            rxBuf = rxBuf.subarray(4);
+            continue;
+          }
+          const totalLen = 16 + jpegLen;
+          if (rxBuf.length < totalLen) break;
+
+          const cx = rxBuf.readUInt16LE(8);
+          const cy = rxBuf.readUInt16LE(10);
+          const sw = rxBuf.readUInt16LE(12);
+          const sh = rxBuf.readUInt16LE(14);
+
+          // Build exact 12-byte legacy-compatible 'RPKT' header + JPEG bytes (zero base64!)
+          const payload = Buffer.allocUnsafe(12 + jpegLen);
+          payload[0] = 0x52; payload[1] = 0x50; payload[2] = 0x4B; payload[3] = 0x54; // 'RPKT'
+          payload.writeUInt16LE(cx, 4);
+          payload.writeUInt16LE(cy, 6);
+          payload.writeUInt16LE(sw, 8);
+          payload.writeUInt16LE(sh, 10);
+          rxBuf.copy(payload, 12, 16, totalLen);
+
+          rxBuf = totalLen === rxBuf.length ? Buffer.alloc(0) : rxBuf.subarray(totalLen);
+
+          for (const client of screenSubscribers) {
+            if (client.readyState === WebSocket.OPEN) {
+              const buf = client.bufferedAmount || 0;
+              if (buf > maxBufferedInWindow) maxBufferedInWindow = buf;
+              if (buf > MAX_WS_BUFFER_BYTES) {
+                droppedFramesInWindow++;
+                continue;
+              }
+              client.send(payload, { binary: true });
+            }
+          }
+        // 'RPCS' cursor shape packet: [4B magic][1B len][utf8]
+        } else if (m0 === 0x52 && m1 === 0x50 && m2 === 0x43 && m3 === 0x53) {
+          if (rxBuf.length < 5) break;
+          const len = rxBuf[4];
+          const totalLen = 5 + len;
+          if (rxBuf.length < totalLen) break;
+          const shape = rxBuf.toString('utf8', 5, totalLen) || 'arrow';
+          rxBuf = totalLen === rxBuf.length ? Buffer.alloc(0) : rxBuf.subarray(totalLen);
           if (shape !== lastCursorShape) {
             lastCursorShape = shape;
             const shapePayload = JSON.stringify({ type: 'cursor_shape', shape });
@@ -384,48 +429,32 @@ function startScreenStreamer(fps = currentScreenFps) {
               }
             }
           }
-        } else if (line.startsWith('FRAME:')) {
-          const rest = line.substring(6);
-          const colonIdx = rest.indexOf(':');
-          let metaHeader = null;
-          let b64 = rest;
-          if (colonIdx !== -1) {
-            const coordsStr = rest.substring(0, colonIdx);
-            b64 = rest.substring(colonIdx + 1);
-            const coords = coordsStr.split(',');
-            if (coords.length === 4) {
-              const rawCx = parseInt(coords[0], 10);
-              const rawCy = parseInt(coords[1], 10);
-              const sw = parseInt(coords[2], 10) || 0;
-              const sh = parseInt(coords[3], 10) || 0;
-              const cx = (isNaN(rawCx) || rawCx < 0) ? Math.round(sw / 2) : rawCx;
-              const cy = (isNaN(rawCy) || rawCy < 0) ? Math.round(sh / 2) : rawCy;
-              metaHeader = Buffer.alloc(12);
-              metaHeader.write('RPKT', 0, 4, 'ascii');
-              metaHeader.writeUInt16LE(Math.max(0, Math.min(65535, cx)), 4);
-              metaHeader.writeUInt16LE(Math.max(0, Math.min(65535, cy)), 6);
-              metaHeader.writeUInt16LE(Math.max(0, Math.min(65535, sw)), 8);
-              metaHeader.writeUInt16LE(Math.max(0, Math.min(65535, sh)), 10);
-            }
+        // 'RPCL' clipboard changed packet: [4B magic][4B len][utf8]
+        } else if (m0 === 0x52 && m1 === 0x50 && m2 === 0x43 && m3 === 0x4C) {
+          if (rxBuf.length < 8) break;
+          const len = rxBuf.readUInt32LE(4);
+          if (len > 65536) {
+            rxBuf = rxBuf.subarray(4);
+            continue;
           }
-          try {
-            const jpegBuffer = Buffer.from(b64, 'base64');
-            const payload = metaHeader ? Buffer.concat([metaHeader, jpegBuffer]) : jpegBuffer;
-            // Broadcast binary payload with backpressure drop so stale frames never queue up
-            for (const client of screenSubscribers) {
+          const totalLen = 8 + len;
+          if (rxBuf.length < totalLen) break;
+          const clipText = rxBuf.toString('utf8', 8, totalLen);
+          rxBuf = totalLen === rxBuf.length ? Buffer.alloc(0) : rxBuf.subarray(totalLen);
+          if (clipText && clipText !== lastPhoneSentClipboard && clipText !== lastBroadcastClipboard) {
+            lastBroadcastClipboard = clipText;
+            const preview = clipText.replace(/\s+/g, ' ').trim().slice(0, 64);
+            const clipPayload = JSON.stringify({ type: 'clipboard_changed', preview, text: clipText });
+            for (const client of wss.clients) {
               if (client.readyState === WebSocket.OPEN) {
-                const buf = client.bufferedAmount || 0;
-                if (buf > maxBufferedInWindow) maxBufferedInWindow = buf;
-                if (buf > MAX_WS_BUFFER_BYTES) {
-                  droppedFramesInWindow++;
-                  continue;
-                }
-                client.send(payload, { binary: true });
+                try { client.send(clipPayload); } catch (e) {}
               }
             }
-          } catch (e) {
-            console.error('[ScreenStream] Frame decode error:', e.message);
           }
+        } else {
+          // Resync to next 'R' byte if stray output occurred
+          const nextR = rxBuf.indexOf(0x52, 1);
+          rxBuf = nextR === -1 ? Buffer.alloc(0) : rxBuf.subarray(nextR);
         }
       }
     });
@@ -1085,7 +1114,7 @@ app.get('/api/version', (req, res) => {
 // HTTP SERVER & WEBSOCKET SERVER
 // ==========================================
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server });
+const wss = new WebSocket.Server({ server, perMessageDeflate: false });
 
 wss.on('connection', (ws, req) => {
   const clientIp = req.socket?.remoteAddress || 'unknown';
@@ -1135,7 +1164,22 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('message', (message, isBinary) => {
-    if (isBinary) return; // ignore incoming binary frames
+    if (isBinary) {
+      // Compact 5-byte binary mouse packets (zero JSON/GC overhead)
+      if (message.length >= 5) {
+        const opcode = message[0];
+        if (opcode === 0x01) {
+          const dx = message.readInt16LE(1);
+          const dy = message.readInt16LE(3);
+          sendInputCommand(`m ${dx} ${dy}`);
+        } else if (opcode === 0x02) {
+          const x = message.readUInt16LE(1);
+          const y = message.readUInt16LE(3);
+          sendInputCommand(`ma ${x} ${y}`);
+        }
+      }
+      return;
+    }
     try {
       const data = JSON.parse(message.toString());
       if (data.type !== 'mouse_move' && data.type !== 'mouse_abs' && data.type !== 'mouse_move_abs') {
@@ -1193,6 +1237,11 @@ function handleWebSocketMessage(ws, data) {
         sendInputCommand(`s ${Math.round(data.delta)}`);
       }
       break;
+    case 'mouse_hscroll':
+      if (typeof data.delta === 'number') {
+        sendInputCommand(`sh ${Math.round(data.delta)}`);
+      }
+      break;
 
     // Clipboard
     case 'get_clipboard':
@@ -1204,6 +1253,7 @@ function handleWebSocketMessage(ws, data) {
       break;
     case 'set_clipboard':
       if (typeof data.text === 'string') {
+        lastPhoneSentClipboard = data.text;
         setClipboardText(data.text);
       }
       break;
@@ -1228,6 +1278,7 @@ function handleWebSocketMessage(ws, data) {
       break;
     case 'paste':
       if (data.text) {
+        lastPhoneSentClipboard = data.text;
         const b64 = Buffer.from(data.text, 'utf-8').toString('base64');
         sendInputCommand(`p ${b64}`);
       }

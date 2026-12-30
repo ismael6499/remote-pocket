@@ -292,4 +292,27 @@
     <string name="settings_scroll_coast_progressive">Progresiva</string>
     <string name="settings_scroll_coast_constant">Constante</string>
     <string name="settings_scroll_coast_speed">Velocidad del Coast</string>
+    <string name="scroll_slider_axis_desc">Cambiar entre scroll vertical y horizontal</string>
+    <string name="scroll_axis_vertical">V</string>
+    <string name="scroll_axis_horizontal">H</string>
+    <string name="settings_scroll_axis_toggle">Mostrar Selector V/H en Deslizable</string>
+    <string name="settings_scroll_axis_toggle_desc">Cambiá rápido el deslizable entre scroll vertical y horizontal.</string>
+
+    <!-- Floating Quick Shortcuts Bar -->
+    <string name="shortcuts_bar_collapse_desc">Ocultar atajos rápidos (mantené para mover)</string>
+    <string name="shortcuts_bar_expand_desc">Mostrar atajos rápidos (mantené para mover)</string>
+    <string name="quick_key_esc">Esc</string>
+    <string name="quick_key_copy">C</string>
+    <string name="quick_key_paste">V</string>
+    <string name="quick_key_undo">Z</string>
+    <string name="quick_key_alt_tab">⇄</string>
+    <string name="quick_key_enter">↵</string>
+    <string name="settings_show_shortcuts_bar">Barra Flotante de Atajos</string>
+    <string name="settings_show_shortcuts_bar_desc">Barra colapsable con Esc, Ctrl+C/V/Z, Alt+Tab y Enter.</string>
+
+    <!-- Auto Clipboard Sync Banner -->
+    <string name="settings_auto_clipboard_sync">Sincronizar Portapapeles de la PC</string>
+    <string name="settings_auto_clipboard_sync_desc">Muestra un chip rápido para copiar al celular cuando copiás texto en la PC.</string>
+    <string name="clipboard_banner_title">PC copió: %1$s</string>
+    <string name="toast_pc_clipboard_copied">Copiado al portapapeles del celular</string>
 </resources>

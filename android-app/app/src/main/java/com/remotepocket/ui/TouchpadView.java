@@ -59,8 +59,13 @@ public class TouchpadView extends View {
     private float downX = 0f;
     private float downY = 0f;
     private float lastX, lastY;
+    private float lastTwoFingerX;
     private float lastTwoFingerY;
     private float scrollAccumulator = 0f;
+    private float hScrollAccumulator = 0f;
+    private int twoFingerAxisLock = 0; // 0 = undecided, 1 = vertical, 2 = horizontal
+    private float twoFingerAccumDx = 0f;
+    private float twoFingerAccumDy = 0f;
     private float accumX = 0f;
     private float accumY = 0f;
 
@@ -837,8 +842,13 @@ public class TouchpadView extends View {
                 isSecondTapCandidate = false;
                 if (pointerCount == 2) {
                     isMultiTouch = true;
+                    lastTwoFingerX = (event.getX(0) + event.getX(1)) / 2f;
                     lastTwoFingerY = (event.getY(0) + event.getY(1)) / 2f;
                     scrollAccumulator = 0f;
+                    hScrollAccumulator = 0f;
+                    twoFingerAxisLock = 0;
+                    twoFingerAccumDx = 0f;
+                    twoFingerAccumDy = 0f;
                 }
                 break;
 
@@ -951,24 +961,41 @@ public class TouchpadView extends View {
                     lastX = currentX;
                     lastY = currentY;
                 } else if (pointerCount == 2 && !isScaling) {
-                    // Two-finger smooth, dynamic & controllable scroll
+                    // Two-finger smooth scroll with smart vertical/horizontal axis lock
+                    float currentTwoFingerX = (event.getX(0) + event.getX(1)) / 2f;
                     float currentTwoFingerY = (event.getY(0) + event.getY(1)) / 2f;
+                    float deltaX = currentTwoFingerX - lastTwoFingerX;
                     float deltaY = currentTwoFingerY - lastTwoFingerY;
+                    lastTwoFingerX = currentTwoFingerX;
                     lastTwoFingerY = currentTwoFingerY;
 
-                    if (Math.abs(deltaY) > 0.5f) {
+                    if (twoFingerAxisLock == 0) {
+                        twoFingerAccumDx += Math.abs(deltaX);
+                        twoFingerAccumDy += Math.abs(deltaY);
+                        if (twoFingerAccumDx > 10f || twoFingerAccumDy > 10f) {
+                            twoFingerAxisLock = (twoFingerAccumDx > twoFingerAccumDy * 1.15f) ? 2 : 1;
+                        }
+                    }
+
+                    if (twoFingerAxisLock == 2 && Math.abs(deltaX) > 0.5f) {
                         hasMoved = true;
                         lastTapTime = 0;
-
-                        // Dynamic progressive velocity curve:
-                        // Gentle on slow micro-scrolling (precision reading),
-                        // smoothly scaling up on faster flicks.
+                        float absDelta = Math.abs(deltaX);
+                        float dynamicMultiplier = (2.2f + Math.min(absDelta * 0.08f, 2.5f)) * scrollSensitivityMultiplier;
+                        float scrollDir = invertScroll ? 1f : -1f;
+                        hScrollAccumulator += deltaX * dynamicMultiplier * scrollDir;
+                        int step = Math.round(hScrollAccumulator);
+                        if (Math.abs(step) >= 12) {
+                            webSocketManager.sendMouseHorizontalScroll(step);
+                            hScrollAccumulator -= step;
+                        }
+                    } else if (Math.abs(deltaY) > 0.5f) {
+                        hasMoved = true;
+                        lastTapTime = 0;
                         float absDelta = Math.abs(deltaY);
                         float dynamicMultiplier = (2.2f + Math.min(absDelta * 0.08f, 2.5f)) * scrollSensitivityMultiplier;
                         float scrollDir = invertScroll ? -1f : 1f;
-
                         scrollAccumulator += deltaY * dynamicMultiplier * scrollDir;
-
                         int step = Math.round(scrollAccumulator);
                         if (Math.abs(step) >= 12) {
                             webSocketManager.sendMouseScroll(step);
@@ -980,6 +1007,8 @@ public class TouchpadView extends View {
 
             case MotionEvent.ACTION_POINTER_UP:
                 scrollAccumulator = 0f;
+                hScrollAccumulator = 0f;
+                twoFingerAxisLock = 0;
                 break;
 
             case MotionEvent.ACTION_UP:

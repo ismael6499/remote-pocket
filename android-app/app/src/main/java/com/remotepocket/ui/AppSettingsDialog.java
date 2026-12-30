@@ -41,7 +41,7 @@ public class AppSettingsDialog extends Dialog {
     private MaterialButton btnQualityAuto, btnQuality540, btnQuality720, btnQuality1080;
     private MaterialButton btnSingleZoom10, btnSingleZoom15, btnSingleZoom20, btnSingleZoom25;
 
-    private SwitchMaterial switchFollowCursor, switchStartFullscreen, switchKeepScreenOn, switchShowPcCursor;
+    private SwitchMaterial switchFollowCursor, switchStartFullscreen, switchKeepScreenOn, switchShowPcCursor, switchAutoClipboardSync, switchShowShortcutsBar;
     private SwitchMaterial switchInvertScroll, switchHaptic;
     private SeekBar seekMouseSensitivity, seekScrollSensitivity;
     private TextView txtMouseSensitivityVal, txtScrollSensitivityVal;
@@ -49,7 +49,7 @@ public class AppSettingsDialog extends Dialog {
     private MaterialButton btnScrollModeSlider, btnScrollModeButtons, btnScrollModeBoth;
     private MaterialButton btnScrollArrowsTop, btnScrollArrowsEnds, btnScrollArrowsHidden;
     private View layoutScrollSliderSettings;
-    private SwitchMaterial switchScrollFullscreen, switchScrollAutoFade, switchScrollSliderInvert, switchScrollCoast;
+    private SwitchMaterial switchScrollFullscreen, switchScrollAxisToggle, switchScrollAutoFade, switchScrollSliderInvert, switchScrollCoast;
     private View layoutScrollCoastOptions;
     private MaterialButton btnCoastModeDistance, btnCoastModeProgressive, btnCoastModeConstant;
     private SeekBar seekScrollSliderHeight, seekScrollSliderWidth, seekScrollSliderOpacity, seekScrollSliderSpeed, seekScrollCoastSpeed;
@@ -117,6 +117,8 @@ public class AppSettingsDialog extends Dialog {
         switchStartFullscreen = findViewById(R.id.switchStartFullscreen);
         switchKeepScreenOn = findViewById(R.id.switchKeepScreenOn);
         switchShowPcCursor = findViewById(R.id.switchShowPcCursor);
+        switchAutoClipboardSync = findViewById(R.id.switchAutoClipboardSync);
+        switchShowShortcutsBar = findViewById(R.id.switchShowShortcutsBar);
         switchInvertScroll = findViewById(R.id.switchInvertScroll);
         switchHaptic = findViewById(R.id.switchHaptic);
 
@@ -133,6 +135,7 @@ public class AppSettingsDialog extends Dialog {
         btnScrollArrowsEnds = findViewById(R.id.btnScrollArrowsEnds);
         btnScrollArrowsHidden = findViewById(R.id.btnScrollArrowsHidden);
         switchScrollFullscreen = findViewById(R.id.switchScrollFullscreen);
+        switchScrollAxisToggle = findViewById(R.id.switchScrollAxisToggle);
         switchScrollAutoFade = findViewById(R.id.switchScrollAutoFade);
         switchScrollSliderInvert = findViewById(R.id.switchScrollSliderInvert);
         switchScrollCoast = findViewById(R.id.switchScrollCoast);
@@ -189,6 +192,8 @@ public class AppSettingsDialog extends Dialog {
         styleOptionButton(btnQuality1080, AppSettings.QUALITY_1080.equals(qualityMode), R.color.accent_indigo);
 
         switchShowPcCursor.setChecked(AppSettings.isShowPcCursor(ctx));
+        switchAutoClipboardSync.setChecked(AppSettings.isAutoClipboardSync(ctx));
+        switchShowShortcutsBar.setChecked(AppSettings.isShowShortcutsBar(ctx));
 
         float singleZoom = AppSettings.getSingleInitialZoom(ctx);
         styleOptionButton(btnSingleZoom10, singleZoom <= 1.1f, R.color.accent_emerald);
@@ -226,6 +231,7 @@ public class AppSettingsDialog extends Dialog {
         styleOptionButton(btnScrollArrowsHidden, AppSettings.SCROLL_ARROWS_HIDDEN.equals(arrowsMode), R.color.accent_indigo);
 
         switchScrollFullscreen.setChecked(AppSettings.isScrollSliderShowFullscreen(ctx));
+        switchScrollAxisToggle.setChecked(AppSettings.isScrollSliderShowAxisToggle(ctx));
         switchScrollAutoFade.setChecked(AppSettings.isScrollSliderAutoFade(ctx));
         switchScrollSliderInvert.setChecked(AppSettings.isScrollSliderInvert(ctx));
 
@@ -354,6 +360,16 @@ public class AppSettingsDialog extends Dialog {
             AppSettings.setShowPcCursor(getContext(), isChecked);
             notifyChanged();
         });
+        switchAutoClipboardSync.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isBindingUi) return;
+            AppSettings.setAutoClipboardSync(getContext(), isChecked);
+            notifyChanged();
+        });
+        switchShowShortcutsBar.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isBindingUi) return;
+            AppSettings.setShowShortcutsBar(getContext(), isChecked);
+            notifyChanged();
+        });
 
         btnSingleZoom10.setOnClickListener(v -> setSingleZoom(v, 1.0f));
         btnSingleZoom15.setOnClickListener(v -> setSingleZoom(v, 1.5f));
@@ -433,6 +449,11 @@ public class AppSettingsDialog extends Dialog {
         switchScrollFullscreen.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (isBindingUi) return;
             AppSettings.setScrollSliderShowFullscreen(getContext(), isChecked);
+            notifyChanged();
+        });
+        switchScrollAxisToggle.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isBindingUi) return;
+            AppSettings.setScrollSliderShowAxisToggle(getContext(), isChecked);
             notifyChanged();
         });
         switchScrollAutoFade.setOnCheckedChangeListener((buttonView, isChecked) -> {

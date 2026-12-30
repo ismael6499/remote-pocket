@@ -16,6 +16,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -45,6 +46,7 @@ public class FloatingScrollBarView extends FrameLayout {
     private ImageButton btnArrowUp;
     private ImageButton btnArrowDownTop;
     private ImageButton btnArrowDownBottom;
+    private TextView btnAxisToggle;
     private View scrollTrackArea;
     private View viewScrollThumb;
 
@@ -65,6 +67,8 @@ public class FloatingScrollBarView extends FrameLayout {
     private boolean coastEnabled = true;
     private String coastMode = AppSettings.SCROLL_COAST_DISTANCE;
     private float coastSpeed = 1.2f;
+    private boolean showAxisToggle = true;
+    private boolean horizontalAxis = false;
     private boolean hapticEnabled = true;
 
     // Continuous scroll tracking
@@ -183,6 +187,7 @@ public class FloatingScrollBarView extends FrameLayout {
         btnArrowUp = findViewById(R.id.btnScrollSliderUp);
         btnArrowDownTop = findViewById(R.id.btnScrollSliderDownTop);
         btnArrowDownBottom = findViewById(R.id.btnScrollSliderDownBottom);
+        btnAxisToggle = findViewById(R.id.btnScrollAxisToggle);
         scrollTrackArea = findViewById(R.id.scrollTrackArea);
         viewScrollThumb = findViewById(R.id.viewScrollThumb);
 
@@ -210,6 +215,14 @@ public class FloatingScrollBarView extends FrameLayout {
         coastEnabled = AppSettings.isScrollSliderCoastEnabled(ctx);
         coastMode = AppSettings.getScrollSliderCoastMode(ctx);
         coastSpeed = AppSettings.getScrollSliderCoastSpeed(ctx);
+        showAxisToggle = AppSettings.isScrollSliderShowAxisToggle(ctx);
+        if (!showAxisToggle) {
+            horizontalAxis = false;
+        }
+        if (btnAxisToggle != null) {
+            btnAxisToggle.setVisibility(showAxisToggle ? View.VISIBLE : View.GONE);
+            updateAxisToggleUi();
+        }
         isCollapsed = AppSettings.isScrollSliderCollapsed(ctx);
         hapticEnabled = AppSettings.isHapticEnabled(ctx);
 
@@ -395,6 +408,16 @@ public class FloatingScrollBarView extends FrameLayout {
         setupArrowButton(btnArrowUp, ARROW_SCROLL_STEP);
         setupArrowButton(btnArrowDownTop, -ARROW_SCROLL_STEP);
         setupArrowButton(btnArrowDownBottom, -ARROW_SCROLL_STEP);
+
+        if (btnAxisToggle != null) {
+            btnAxisToggle.setOnClickListener(v -> {
+                horizontalAxis = !horizontalAxis;
+                wakeFromFade();
+                triggerLightHaptic();
+                updateAxisToggleUi();
+                scheduleAutoFade();
+            });
+        }
 
         // Continuous scroll track
         scrollTrackArea.setOnTouchListener((v, event) -> {
@@ -629,9 +652,20 @@ public class FloatingScrollBarView extends FrameLayout {
         }
     }
 
+    private void updateAxisToggleUi() {
+        if (btnAxisToggle == null) return;
+        btnAxisToggle.setText(horizontalAxis ? R.string.scroll_axis_horizontal : R.string.scroll_axis_vertical);
+        int colorRes = horizontalAxis ? R.color.accent_amber : R.color.accent_cyan;
+        btnAxisToggle.setTextColor(ContextCompat.getColor(getContext(), colorRes));
+    }
+
     private void sendScrollStep(int delta) {
         if (webSocketManager != null && webSocketManager.isConnected() && delta != 0) {
-            webSocketManager.sendMouseScroll(delta);
+            if (horizontalAxis) {
+                webSocketManager.sendMouseHorizontalScroll(-delta);
+            } else {
+                webSocketManager.sendMouseScroll(delta);
+            }
         }
     }
 

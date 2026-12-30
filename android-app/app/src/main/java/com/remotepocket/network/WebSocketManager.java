@@ -29,6 +29,7 @@ public class WebSocketManager {
         default void onMonitorsInfo(JsonObject monitorsJson) {}
         default void onDeviceInfo(JsonObject deviceInfoJson) {}
         default void onClipboardContent(String text) {}
+        default void onClipboardChanged(String preview, String text) {}
         default void onCursorShape(String shape) {}
     }
 
@@ -127,6 +128,10 @@ public class WebSocketManager {
                             } else if ("clipboard_content".equals(type)) {
                                 String clipText = json.has("text") && !json.get("text").isJsonNull() ? json.get("text").getAsString() : "";
                                 mainHandler.post(() -> listener.onClipboardContent(clipText));
+                            } else if ("clipboard_changed".equals(type)) {
+                                String clipPreview = json.has("preview") && !json.get("preview").isJsonNull() ? json.get("preview").getAsString() : "";
+                                String clipText = json.has("text") && !json.get("text").isJsonNull() ? json.get("text").getAsString() : "";
+                                mainHandler.post(() -> listener.onClipboardChanged(clipPreview, clipText));
                             } else if ("cursor_shape".equals(type)) {
                                 String shape = json.has("shape") && !json.get("shape").isJsonNull() ? json.get("shape").getAsString() : "arrow";
                                 mainHandler.post(() -> listener.onCursorShape(shape));
@@ -138,10 +143,9 @@ public class WebSocketManager {
 
             @Override
             public void onMessage(WebSocket ws, ByteString bytes) {
-                // Binary JPEG frame for screen preview
+                // Hand binary JPEG frame straight to background decoder (zero main-thread bounce!)
                 if (listener != null) {
-                    byte[] data = bytes.toByteArray();
-                    mainHandler.post(() -> listener.onScreenFrame(data));
+                    listener.onScreenFrame(bytes.toByteArray());
                 }
             }
 
@@ -292,20 +296,44 @@ public class WebSocketManager {
     // ==========================================
     // MOUSE COMMANDS (<5ms latency)
     // ==========================================
+    private final byte[] mouseMovePacket = new byte[5];
+
     public void sendMouseMove(int dx, int dy) {
-        JsonObject obj = new JsonObject();
-        obj.addProperty("type", "mouse_move");
-        obj.addProperty("dx", dx);
-        obj.addProperty("dy", dy);
-        sendJson(obj);
+        WebSocket ws = webSocket;
+        if (ws == null) return;
+        int cdx = Math.max(-32768, Math.min(32767, dx));
+        int cdy = Math.max(-32768, Math.min(32767, dy));
+        synchronized (mouseMovePacket) {
+            mouseMovePacket[0] = 0x01;
+            mouseMovePacket[1] = (byte) (cdx & 0xFF);
+            mouseMovePacket[2] = (byte) ((cdx >> 8) & 0xFF);
+            mouseMovePacket[3] = (byte) (cdy & 0xFF);
+            mouseMovePacket[4] = (byte) ((cdy >> 8) & 0xFF);
+            try {
+                ws.send(ByteString.of(mouseMovePacket, 0, 5));
+            } catch (Exception e) {
+                Log.e(TAG, "Failed to send binary mouse_move", e);
+            }
+        }
     }
 
     public void sendMouseAbsolute(int x, int y) {
-        JsonObject obj = new JsonObject();
-        obj.addProperty("type", "mouse_abs");
-        obj.addProperty("x", x);
-        obj.addProperty("y", y);
-        sendJson(obj);
+        WebSocket ws = webSocket;
+        if (ws == null) return;
+        int cx = Math.max(0, Math.min(65535, x));
+        int cy = Math.max(0, Math.min(65535, y));
+        synchronized (mouseMovePacket) {
+            mouseMovePacket[0] = 0x02;
+            mouseMovePacket[1] = (byte) (cx & 0xFF);
+            mouseMovePacket[2] = (byte) ((cx >> 8) & 0xFF);
+            mouseMovePacket[3] = (byte) (cy & 0xFF);
+            mouseMovePacket[4] = (byte) ((cy >> 8) & 0xFF);
+            try {
+                ws.send(ByteString.of(mouseMovePacket, 0, 5));
+            } catch (Exception e) {
+                Log.e(TAG, "Failed to send binary mouse_abs", e);
+            }
+        }
     }
 
     public void sendMouseClick(String button) {
@@ -339,6 +367,13 @@ public class WebSocketManager {
     public void sendMouseScroll(int delta) {
         JsonObject obj = new JsonObject();
         obj.addProperty("type", "mouse_scroll");
+        obj.addProperty("delta", delta);
+        sendJson(obj);
+    }
+
+    public void sendMouseHorizontalScroll(int delta) {
+        JsonObject obj = new JsonObject();
+        obj.addProperty("type", "mouse_hscroll");
         obj.addProperty("delta", delta);
         sendJson(obj);
     }

@@ -352,6 +352,73 @@
             android:elevation="14dp"
             android:visibility="gone" />
 
+        <!-- Floating Quick Shortcuts Bar Overlay -->
+        <com.remotepocket.ui.FloatingShortcutsBarView
+            android:id="@+id/floatingShortcutsBar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:elevation="14dp"
+            android:visibility="gone" />
+
+        <!-- Auto-Sync PC Clipboard Banner -->
+        <LinearLayout
+            android:id="@+id/layoutClipboardBanner"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginHorizontal="16dp"
+            android:layout_marginBottom="14dp"
+            android:background="@drawable/bg_scroll_slider_active"
+            android:elevation="16dp"
+            android:gravity="center_vertical"
+            android:maxWidth="340dp"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="6dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/txtClipboardPreview"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnCopyClipboardBanner"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_btn_rounded"
+                android:backgroundTint="@color/accent_cyan"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="4dp"
+                android:text="@string/btn_copy_to_phone"
+                android:textColor="@color/bg_dark"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/btnDismissClipboardBanner"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_marginStart="4dp"
+                android:clickable="true"
+                android:contentDescription="@string/btn_close"
+                android:focusable="true"
+                android:padding="4dp"
+                android:src="@drawable/ic_close"
+                app:tint="@color/text_secondary" />
+        </LinearLayout>
+
         <!-- Discrete Top-Right Fullscreen Controls (Exit Fullscreen on Top, Monitor Switcher Below) -->
         <LinearLayout
             android:id="@+id/layoutFullscreenTopBar"

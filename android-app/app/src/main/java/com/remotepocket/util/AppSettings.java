@@ -51,6 +51,14 @@ public final class AppSettings {
     public static final String KEY_KEEP_SCREEN_ON = "pref_keep_screen_on";
     public static final String KEY_SHOW_PC_CURSOR = "pref_show_pc_cursor";
     public static final String KEY_SCREEN_QUALITY_MODE = "pref_screen_quality_mode";
+    public static final String KEY_AUTO_CLIPBOARD_SYNC = "pref_auto_clipboard_sync";
+    public static final String KEY_SHOW_SHORTCUTS_BAR = "pref_show_shortcuts_bar";
+    public static final String KEY_SHORTCUTS_BAR_COLLAPSED = "pref_shortcuts_bar_collapsed";
+    public static final String KEY_SHORTCUTS_POS_X_PORT = "pref_shortcuts_pos_x_port";
+    public static final String KEY_SHORTCUTS_POS_Y_PORT = "pref_shortcuts_pos_y_port";
+    public static final String KEY_SHORTCUTS_POS_X_LAND = "pref_shortcuts_pos_x_land";
+    public static final String KEY_SHORTCUTS_POS_Y_LAND = "pref_shortcuts_pos_y_land";
+    public static final String KEY_SCROLL_SLIDER_SHOW_AXIS = "pref_scroll_slider_show_axis";
 
     public static final String KEY_SCROLL_CONTROL_MODE = "pref_scroll_control_mode";
     public static final String KEY_SCROLL_SLIDER_SHOW_FULLSCREEN = "pref_scroll_slider_show_fullscreen";
@@ -212,6 +220,68 @@ public final class AppSettings {
         prefs(context).edit().putString(KEY_SCREEN_QUALITY_MODE, mode).apply();
     }
 
+    public static boolean isAutoClipboardSync(Context context) {
+        return prefs(context).getBoolean(KEY_AUTO_CLIPBOARD_SYNC, true);
+    }
+
+    public static void setAutoClipboardSync(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_AUTO_CLIPBOARD_SYNC, enabled).apply();
+    }
+
+    public static boolean isShowShortcutsBar(Context context) {
+        return prefs(context).getBoolean(KEY_SHOW_SHORTCUTS_BAR, true);
+    }
+
+    public static void setShowShortcutsBar(Context context, boolean show) {
+        prefs(context).edit().putBoolean(KEY_SHOW_SHORTCUTS_BAR, show).apply();
+    }
+
+    public static boolean isShortcutsBarCollapsed(Context context) {
+        return prefs(context).getBoolean(KEY_SHORTCUTS_BAR_COLLAPSED, true);
+    }
+
+    public static void setShortcutsBarCollapsed(Context context, boolean collapsed) {
+        prefs(context).edit().putBoolean(KEY_SHORTCUTS_BAR_COLLAPSED, collapsed).apply();
+    }
+
+    public static float getShortcutsPosXPort(Context context) {
+        return prefs(context).getFloat(KEY_SHORTCUTS_POS_X_PORT, -1f);
+    }
+
+    public static float getShortcutsPosYPort(Context context) {
+        return prefs(context).getFloat(KEY_SHORTCUTS_POS_Y_PORT, -1f);
+    }
+
+    public static void setShortcutsPosPort(Context context, float xFrac, float yFrac) {
+        prefs(context).edit()
+                .putFloat(KEY_SHORTCUTS_POS_X_PORT, xFrac)
+                .putFloat(KEY_SHORTCUTS_POS_Y_PORT, yFrac)
+                .apply();
+    }
+
+    public static float getShortcutsPosXLand(Context context) {
+        return prefs(context).getFloat(KEY_SHORTCUTS_POS_X_LAND, -1f);
+    }
+
+    public static float getShortcutsPosYLand(Context context) {
+        return prefs(context).getFloat(KEY_SHORTCUTS_POS_Y_LAND, -1f);
+    }
+
+    public static void setShortcutsPosLand(Context context, float xFrac, float yFrac) {
+        prefs(context).edit()
+                .putFloat(KEY_SHORTCUTS_POS_X_LAND, xFrac)
+                .putFloat(KEY_SHORTCUTS_POS_Y_LAND, yFrac)
+                .apply();
+    }
+
+    public static boolean isScrollSliderShowAxisToggle(Context context) {
+        return prefs(context).getBoolean(KEY_SCROLL_SLIDER_SHOW_AXIS, true);
+    }
+
+    public static void setScrollSliderShowAxisToggle(Context context, boolean show) {
+        prefs(context).edit().putBoolean(KEY_SCROLL_SLIDER_SHOW_AXIS, show).apply();
+    }
+
     public static String getScrollControlMode(Context context) {
         return prefs(context).getString(KEY_SCROLL_CONTROL_MODE, SCROLL_MODE_SLIDER);
     }
@@ -363,6 +433,14 @@ public final class AppSettings {
                 .putBoolean(KEY_KEEP_SCREEN_ON, false)
                 .putBoolean(KEY_SHOW_PC_CURSOR, false)
                 .putString(KEY_SCREEN_QUALITY_MODE, QUALITY_AUTO)
+                .putBoolean(KEY_AUTO_CLIPBOARD_SYNC, true)
+                .putBoolean(KEY_SHOW_SHORTCUTS_BAR, true)
+                .putBoolean(KEY_SHORTCUTS_BAR_COLLAPSED, true)
+                .putFloat(KEY_SHORTCUTS_POS_X_PORT, -1f)
+                .putFloat(KEY_SHORTCUTS_POS_Y_PORT, -1f)
+                .putFloat(KEY_SHORTCUTS_POS_X_LAND, -1f)
+                .putFloat(KEY_SHORTCUTS_POS_Y_LAND, -1f)
+                .putBoolean(KEY_SCROLL_SLIDER_SHOW_AXIS, true)
                 .putString(KEY_SCROLL_CONTROL_MODE, SCROLL_MODE_SLIDER)
                 .putBoolean(KEY_SCROLL_SLIDER_SHOW_FULLSCREEN, true)
                 .putString(KEY_SCROLL_SLIDER_ARROWS, SCROLL_ARROWS_TOP)
